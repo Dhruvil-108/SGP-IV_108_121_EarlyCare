@@ -20,6 +20,7 @@ import {
   PauseCircleIcon,
   MinusCircleIcon
 } from '@heroicons/react/24/outline';
+import FancySelect from '../Common/FancySelect';
 
 /**
  * Get status badge styling
@@ -247,16 +248,15 @@ const UserTable = ({
 
                       {/* Status change dropdown */}
                       {user.role !== 'admin' && (
-                        <select
+                        <FancySelect
                           value={user.status}
                           onChange={(e) => onStatusChange && onStatusChange(user.id, e.target.value)}
-                          className="text-sm border-gray-300 rounded-lg focus:ring-emerald-500 focus:border-emerald-500"
                         >
                           <option value="active">Active</option>
                           <option value="inactive">Inactive</option>
                           <option value="suspended">Suspended</option>
                           <option value="deactivated">Deactivated</option>
-                        </select>
+                        </FancySelect>
                       )}
                     </div>
                   </td>

@@ -1,337 +1,830 @@
-import React, { useState } from 'react';
+import React, { useState, useCallback, useMemo, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { z } from 'zod';
+import { motion, AnimatePresence } from 'framer-motion';
+import confetti from 'canvas-confetti';
+import {
+  Mail,
+  Lock,
+  Eye,
+  EyeOff,
+  Loader2,
+  Check,
+  X,
+  AlertCircle,
+  User,
+  Calendar,
+  Activity,
+} from 'lucide-react';
 import { authAPI } from '../../services/api';
-import Logo from '../Common/Logo';
+import { showToast } from '../../utils/toast';
+import AuthLeftPanel from './AuthLeftPanel';
+
+/* ═══════════════════════════════════════════
+   VALIDATION SCHEMAS (per step)
+   ═══════════════════════════════════════════ */
+
+const step1Schema = z
+  .object({
+    name: z.string().min(1, 'Full name is required').min(2, 'Name is too short'),
+    email: z.string().min(1, 'Email is required').email('Enter a valid email'),
+    password: z
+      .string()
+      .min(1, 'Password is required')
+      .min(8, 'At least 8 characters')
+      .regex(/[A-Z]/, 'Needs an uppercase letter')
+      .regex(/[0-9]/, 'Needs a number')
+      .regex(/[^A-Za-z0-9]/, 'Needs a special character'),
+    confirmPassword: z.string().min(1, 'Please confirm your password'),
+  })
+  .refine((d) => d.password === d.confirmPassword, {
+    message: 'Passwords do not match',
+    path: ['confirmPassword'],
+  });
+
+const step2Schema = z.object({
+  age: z
+    .string()
+    .min(1, 'Age is required')
+    .refine((v) => Number(v) >= 1 && Number(v) <= 120, 'Enter a valid age'),
+  gender: z.string().min(1, 'Please select a gender'),
+  bloodType: z.string().optional(),
+});
+
+/* ═══════════════════════════════════════════
+   HELPERS
+   ═══════════════════════════════════════════ */
+
+const GENDERS = ['Male', 'Female', 'Other'];
+const BLOOD_TYPES = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
+
+/* ─── Password strength meter ─── */
+const PasswordStrengthMeter = ({ password }) => {
+  const rules = useMemo(
+    () => [
+      { label: '8+ characters', test: password.length >= 8 },
+      { label: 'Uppercase', test: /[A-Z]/.test(password) },
+      { label: 'Number', test: /[0-9]/.test(password) },
+      { label: 'Special character', test: /[^A-Za-z0-9]/.test(password) },
+    ],
+    [password]
+  );
+
+  const strength = rules.filter((r) => r.test).length;
+  const colors = ['bg-red-500', 'bg-orange-500', 'bg-yellow-500', 'bg-green-500'];
+  const labels = ['Weak', 'Fair', 'Good', 'Strong'];
+  const textColors = [
+    'text-red-500',
+    'text-orange-500',
+    'text-yellow-500',
+    'text-green-500',
+  ];
+
+  if (!password) return null;
+
+  return (
+    <div className="mt-3 space-y-2.5">
+      {/* Bar */}
+      <div className="flex gap-1">
+        {[0, 1, 2, 3].map((i) => (
+          <div
+            key={i}
+            className={`h-1.5 flex-1 rounded-full transition-all duration-300 ${
+              i < strength
+                ? colors[strength - 1]
+                : 'bg-slate-200 dark:bg-slate-700'
+            }`}
+          />
+        ))}
+      </div>
+      <p
+        className={`text-xs font-semibold ${
+          strength > 0 ? textColors[strength - 1] : 'text-slate-400'
+        }`}
+      >
+        {strength > 0 ? labels[strength - 1] : ''}
+      </p>
+
+      {/* Checklist */}
+      <div className="grid grid-cols-2 gap-x-4 gap-y-1">
+        {rules.map((rule) => (
+          <span
+            key={rule.label}
+            className={`flex items-center gap-1.5 text-xs transition-colors duration-200 ${
+              rule.test
+                ? 'text-green-500'
+                : 'text-slate-400 dark:text-slate-500'
+            }`}
+          >
+            {rule.test ? (
+              <Check className="w-3 h-3" strokeWidth={3} />
+            ) : (
+              <div className="w-3 h-3 rounded-full border border-slate-300 dark:border-slate-600" />
+            )}
+            {rule.label}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+};
+
+/* ─── Step Indicator ─── */
+const StepIndicator = ({ currentStep }) => {
+  const steps = ['Account', 'Personal', 'Done'];
+  return (
+    <div className="flex items-center justify-center gap-1 mb-8">
+      {steps.map((label, i) => {
+        const stepNum = i + 1;
+        const isCompleted = stepNum < currentStep;
+        const isActive = stepNum === currentStep;
+        return (
+          <React.Fragment key={label}>
+            <div className="flex items-center gap-1.5">
+              <div
+                className={`
+                  w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold
+                  transition-all duration-300
+                  ${
+                    isCompleted
+                      ? 'bg-green-500 text-white shadow-md shadow-green-500/30'
+                      : isActive
+                      ? 'bg-gradient-to-r from-sky-500 to-blue-600 text-white shadow-md shadow-sky-500/30'
+                      : 'bg-slate-200 dark:bg-slate-700 text-slate-500'
+                  }
+                `}
+              >
+                {isCompleted ? (
+                  <Check className="w-3.5 h-3.5" strokeWidth={3} />
+                ) : (
+                  stepNum
+                )}
+              </div>
+              <span
+                className={`text-xs font-medium hidden sm:inline ${
+                  isActive
+                    ? 'text-slate-900 dark:text-white'
+                    : isCompleted
+                    ? 'text-green-600 dark:text-green-400'
+                    : 'text-slate-400'
+                }`}
+              >
+                {label}
+              </span>
+            </div>
+            {i < steps.length - 1 && (
+              <div
+                className={`w-8 h-0.5 rounded-full mx-1 transition-all duration-500 ${
+                  isCompleted
+                    ? 'bg-green-500'
+                    : 'bg-slate-200 dark:bg-slate-700'
+                }`}
+              />
+            )}
+          </React.Fragment>
+        );
+      })}
+    </div>
+  );
+};
+
+/* ─── Slide variants ─── */
+const slideVariants = {
+  enter: (direction) => ({ x: direction > 0 ? 60 : -60, opacity: 0 }),
+  center: { x: 0, opacity: 1 },
+  exit: (direction) => ({ x: direction > 0 ? -60 : 60, opacity: 0 }),
+};
+
+/* ═══════════════════════════════════════════
+   SIGNUP COMPONENT
+   ═══════════════════════════════════════════ */
 
 function Signup({ setIsAuthenticated }) {
-  const [formData, setFormData] = useState({
-    name: '',
-    email: '',
-    password: '',
-    confirmPassword: '',
-    age: '',
-    gender: '',
-  });
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [showPassword, setShowPassword] = useState(false);
-  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const navigate = useNavigate();
+  const [step, setStep] = useState(1);
+  const [direction, setDirection] = useState(1);
+  const [loading, setLoading] = useState(false);
+  const [serverError, setServerError] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPw, setShowConfirmPw] = useState(false);
+  const [success, setSuccess] = useState(false);
+  const [siteSettings, setSiteSettings] = useState({ maintenanceMode: false, allowRegistrations: true });
 
-  const handleChange = (e) => {
-    const { name, value } = e.target;
-    setFormData(prev => ({
-      ...prev,
-      [name]: value
-    }));
-  };
+  useEffect(() => {
+    let active = true;
 
-  const handleSignup = async (e) => {
-    e.preventDefault();
-    setError('');
+    const loadSiteSettings = async () => {
+      try {
+        const response = await authAPI.getSiteSettings();
+        if (active) {
+          setSiteSettings(response.data?.settings || {});
+        }
+      } catch {
+        if (active) {
+          setSiteSettings({ maintenanceMode: false, allowRegistrations: true });
+        }
+      }
+    };
 
-    if (formData.password !== formData.confirmPassword) {
-      setError('Passwords do not match');
+    loadSiteSettings();
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const isRegistrationBlocked = siteSettings.maintenanceMode === true || siteSettings.allowRegistrations === false;
+
+  /* ─── Step 1 form ─── */
+  const step1Form = useForm({
+    resolver: zodResolver(step1Schema),
+    mode: 'onTouched',
+    defaultValues: { name: '', email: '', password: '', confirmPassword: '' },
+  });
+
+  /* ─── Step 2 form ─── */
+  const step2Form = useForm({
+    resolver: zodResolver(step2Schema),
+    mode: 'onTouched',
+    defaultValues: { age: '', gender: '', bloodType: '' },
+  });
+
+  const passwordValue = step1Form.watch('password') || '';
+  const confirmPwValue = step1Form.watch('confirmPassword') || '';
+
+  /* ─── Fire confetti ─── */
+  const fireConfetti = useCallback(() => {
+    const end = Date.now() + 2000;
+    const colors = ['#0ea5e9', '#2563eb', '#4f46e5', '#22c55e', '#f59e0b'];
+    const frame = () => {
+      confetti({
+        particleCount: 3,
+        angle: 60,
+        spread: 55,
+        origin: { x: 0 },
+        colors,
+      });
+      confetti({
+        particleCount: 3,
+        angle: 120,
+        spread: 55,
+        origin: { x: 1 },
+        colors,
+      });
+      if (Date.now() < end) requestAnimationFrame(frame);
+    };
+    frame();
+  }, []);
+
+  /* ─── Step 1 → 2 ─── */
+  const handleStep1 = step1Form.handleSubmit(() => {
+    if (isRegistrationBlocked) {
+      setServerError(siteSettings.maintenanceMode ? 'Maintenance Break' : 'New registrations are currently disabled');
+      return;
+    }
+    setDirection(1);
+    setStep(2);
+    setServerError('');
+  });
+
+  /* ─── Step 2 → Submit ─── */
+  const handleStep2 = step2Form.handleSubmit(async (data) => {
+    if (isRegistrationBlocked) {
+      setServerError(siteSettings.maintenanceMode ? 'Maintenance Break' : 'New registrations are currently disabled');
       return;
     }
 
     setLoading(true);
+    setServerError('');
+
+    const step1 = step1Form.getValues();
+    const payload = {
+      name: step1.name,
+      email: step1.email,
+      password: step1.password,
+      age: data.age,
+      gender: data.gender.toLowerCase(),
+      bloodType: data.bloodType || undefined,
+    };
 
     try {
-      const { confirmPassword, ...userData } = formData;
-      const response = await authAPI.signup(userData);
+      const response = await authAPI.signup(payload);
+      const { token, user } = response.data;
 
-      if (response.data.token) {
-        localStorage.setItem('authToken', response.data.token);
-        setIsAuthenticated(true);
-        navigate('/dashboard');
-      }
+      localStorage.setItem('authToken', token);
+      localStorage.setItem('userRole', 'user');
+      localStorage.setItem('userName', user?.name || step1.name);
+      localStorage.setItem('userEmail', user?.email || step1.email);
+
+      showToast.success('Account created!', 'Welcome to EarlyCare 🎉');
+      setSuccess(true);
+      setDirection(1);
+      setStep(3);
+      fireConfetti();
+      setIsAuthenticated(true);
+
+      setTimeout(() => navigate('/dashboard'), 300);
     } catch (err) {
-      if (err.code === 'ERR_NETWORK') {
-        setError('Network Error: Cannot connect to the server. Please ensure the backend is running on http://localhost:5000');
+      const msg = err.response?.data?.error || 'Signup failed. Please try again.';
+      if (msg.toLowerCase().includes('already') || msg.toLowerCase().includes('exist')) {
+        showToast.error('Email already registered', 'An account with this email already exists.');
       } else {
-        setError(err.response?.data?.error || 'Signup failed. Please try again.');
+        showToast.error('Sign up failed', msg);
       }
+      setServerError(msg);
     } finally {
       setLoading(false);
     }
+  });
+
+  /* ─── Input builder ─── */
+  const inputBase = (form, fieldName) => {
+    const hasError = form.formState.errors[fieldName];
+    return [
+      'w-full h-12 pl-11 pr-4 rounded-xl text-sm font-medium',
+      'transition-all duration-200 outline-none border',
+      'placeholder:text-slate-400 dark:placeholder:text-slate-500',
+      'text-slate-900 dark:text-white',
+      hasError
+        ? 'border-red-400 ring-2 ring-red-400/20 bg-red-50/50 dark:bg-red-500/5 dark:border-red-500 animate-shake'
+        : 'border-slate-200 dark:border-[#30363d] bg-white dark:bg-[#161b22] focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20',
+    ].join(' ');
+  };
+
+  /* ─── Field error helper ─── */
+  const FieldError = ({ form, name }) => {
+    const err = form.formState.errors[name];
+    return (
+      <AnimatePresence>
+        {err && (
+          <motion.p
+            initial={{ opacity: 0, y: -4 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            className="mt-1.5 text-xs text-red-500 flex items-center gap-1"
+          >
+            <AlertCircle className="w-3 h-3" />
+            {err.message}
+          </motion.p>
+        )}
+      </AnimatePresence>
+    );
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-sky-50 via-blue-50 to-cyan-50 flex items-center justify-center px-4 py-8 relative overflow-hidden">
-      {/* Animated Background Gradients */}
-      <div className="absolute top-0 left-0 w-[500px] h-[500px] bg-gradient-to-br from-sky-400/30 to-blue-500/30 rounded-full blur-3xl animate-pulse"></div>
-      <div className="absolute bottom-0 right-0 w-[500px] h-[500px] bg-gradient-to-tl from-cyan-400/30 to-sky-500/30 rounded-full blur-3xl animate-pulse" style={{animationDelay: '1s'}}></div>
-      <div className="absolute top-1/3 right-1/4 w-[400px] h-[400px] bg-gradient-to-r from-blue-300/20 to-sky-300/20 rounded-full blur-3xl animate-pulse" style={{animationDelay: '2s'}}></div>
-      
-      {/* Geometric Patterns */}
-      <div className="absolute inset-0 opacity-10">
-        <div className="absolute top-24 left-16 w-32 h-32 border-4 border-sky-400 rounded-3xl rotate-12 animate-spin" style={{animationDuration: '20s'}}></div>
-        <div className="absolute bottom-28 right-32 w-28 h-28 border-4 border-blue-400 rounded-2xl -rotate-12 animate-spin" style={{animationDuration: '15s', animationDirection: 'reverse'}}></div>
-        <div className="absolute top-1/2 right-16 w-40 h-40 border-4 border-cyan-400 rounded-full animate-bounce" style={{animationDuration: '3s'}}></div>
-        <div className="absolute bottom-1/3 left-24 w-36 h-36 border-4 border-sky-500 rounded-3xl rotate-45 animate-spin" style={{animationDuration: '18s'}}></div>
-      </div>
-      
-      {/* Floating Medical Icons */}
-      <div className="absolute top-32 left-28 text-sky-400/20 text-7xl animate-bounce" style={{animationDuration: '4s'}}>🏥</div>
-      <div className="absolute bottom-44 left-16 text-blue-400/20 text-6xl animate-bounce" style={{animationDuration: '5s', animationDelay: '1s'}}>⚕️</div>
-      <div className="absolute top-36 right-36 text-cyan-400/20 text-7xl animate-bounce" style={{animationDuration: '4.5s', animationDelay: '0.5s'}}>💊</div>
-      <div className="absolute bottom-32 right-28 text-sky-400/20 text-6xl animate-bounce" style={{animationDuration: '5.5s', animationDelay: '1.5s'}}>🩺</div>
-      <div className="absolute top-1/2 left-12 text-blue-400/20 text-5xl animate-bounce" style={{animationDuration: '4.8s', animationDelay: '0.8s'}}>❤️</div>
-      <div className="absolute bottom-1/2 right-20 text-cyan-400/20 text-5xl animate-bounce" style={{animationDuration: '5.2s', animationDelay: '1.2s'}}>🧬</div>
-      
-      {/* Grid Pattern Background */}
-      <div className="absolute inset-0 bg-[url('data:image/svg+xml,%3Csvg%20width%3D%2260%22%20height%3D%2260%22%20viewBox%3D%220%200%2060%2060%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%3Cg%20fill%3D%22none%22%20fill-rule%3D%22evenodd%22%3E%3Cg%20fill%3D%22%230ea5e9%22%20fill-opacity%3D%220.08%22%3E%3Cpath%20d%3D%22M36%2034v-4h-2v4h-4v2h4v4h2v-4h4v-2h-4zm0-30V0h-2v4h-4v2h4v4h2V6h4V4h-4zM6%2034v-4H4v4H0v2h4v4h2v-4h4v-2H6zM6%204V0H4v4H0v2h4v4h2V6h4V4H6z%22%2F%3E%3C%2Fg%3E%3C%2Fg%3E%3C%2Fsvg%3E')] opacity-40"></div>
-      
-      {/* Glowing Dots */}
-      <div className="absolute top-1/4 left-1/4 w-3 h-3 bg-sky-400 rounded-full animate-ping"></div>
-      <div className="absolute bottom-1/3 right-1/3 w-3 h-3 bg-blue-400 rounded-full animate-ping" style={{animationDelay: '1s'}}></div>
-      <div className="absolute top-1/2 right-1/4 w-3 h-3 bg-cyan-400 rounded-full animate-ping" style={{animationDelay: '2s'}}></div>
-      <div className="absolute top-2/3 left-1/3 w-3 h-3 bg-sky-500 rounded-full animate-ping" style={{animationDelay: '1.5s'}}></div>
-      
-      {/* Decorative Lines */}
-      <div className="absolute top-1/4 left-0 w-full h-px bg-gradient-to-r from-transparent via-sky-300/50 to-transparent"></div>
-      <div className="absolute bottom-1/4 left-0 w-full h-px bg-gradient-to-r from-transparent via-blue-300/50 to-transparent"></div>
+    <div className="min-h-screen flex bg-[#060912]">
+      {/* ─── Left Panel ─── */}
+      <AuthLeftPanel />
 
-      <div className="bg-white/90 backdrop-blur-xl rounded-3xl shadow-2xl p-8 w-full max-w-md relative border border-sky-200/50 z-10">
-        {/* Logo */}
-        <div className="flex items-center justify-center mb-6">
-          <Logo 
-            className="w-14 h-14" 
-            showText={true} 
-            textClassName="text-2xl font-bold text-gray-900"
-          />
-        </div>
+      {/* ─── Right Panel ─── */}
+      <div className="flex-1 flex items-center justify-center relative bg-white dark:bg-[#0d1117] overflow-hidden">
+        {/* Mobile gradient orbs */}
+        <div
+          className="lg:hidden absolute top-0 left-1/2 -translate-x-1/2 w-[400px] h-[400px] rounded-full opacity-[0.08] pointer-events-none"
+          style={{ background: '#0ea5e9', filter: 'blur(200px)' }}
+        />
+        <div
+          className="lg:hidden absolute bottom-0 right-0 w-[350px] h-[350px] rounded-full opacity-[0.06] pointer-events-none"
+          style={{ background: '#4f46e5', filter: 'blur(180px)' }}
+        />
 
-        <div className="text-center mb-8">
-          <h2 className="text-2xl font-bold text-gray-900 mb-2">Create Account</h2>
-          <p className="text-gray-600">Start your health journey today</p>
-        </div>
-
-        <form onSubmit={handleSignup} className="space-y-4">
-          {/* Name Field */}
-          <div>
-            <label className="block text-sm font-semibold text-gray-700 mb-2">
-              Full Name
-            </label>
-            <div className="relative">
-              <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                <svg className="w-5 h-5 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
-                </svg>
-              </div>
-              <input
-                type="text"
-                name="name"
-                value={formData.name}
-                onChange={handleChange}
-                className="w-full pl-10 pr-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-sky-500 focus:border-transparent bg-gray-50 hover:bg-white transition-colors"
-                placeholder="Dhruvil Soni"
-                required
-              />
-            </div>
-          </div>
-
-          {/* Email Field */}
-          <div>
-            <label className="block text-sm font-semibold text-gray-700 mb-2">
-              Email Address
-            </label>
-            <div className="relative">
-              <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                <svg className="w-5 h-5 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
-                </svg>
-              </div>
-              <input
-                type="email"
-                name="email"
-                value={formData.email}
-                onChange={handleChange}
-                className="w-full pl-10 pr-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-sky-500 focus:border-transparent bg-gray-50 hover:bg-white transition-colors"
-                placeholder="dj@example.com"
-                required
-              />
-            </div>
-          </div>
-
-          {/* Age and Gender */}
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="block text-sm font-semibold text-gray-700 mb-2">
-                Age
-              </label>
-              <div className="relative">
-                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                  <svg className="w-5 h-5 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
-                  </svg>
-                </div>
-                <input
-                  type="number"
-                  name="age"
-                  value={formData.age}
-                  onChange={handleChange}
-                  className="w-full pl-10 pr-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-sky-500 focus:border-transparent bg-gray-50 hover:bg-white transition-colors"
-                  placeholder="25"
-                />
-              </div>
+        <motion.div
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.35, ease: 'easeOut' }}
+          className="w-full max-w-[440px] mx-auto px-6 py-8 lg:px-0 relative z-10"
+        >
+          {/* ─── Mobile Logo ─── */}
+          <div className="lg:hidden flex items-center gap-2.5 mb-10">
+            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-sky-400 via-blue-500 to-indigo-600 flex items-center justify-center shadow-lg shadow-sky-500/20">
+              <Activity className="w-5 h-5 text-white" strokeWidth={2.5} />
             </div>
             <div>
-              <label className="block text-sm font-semibold text-gray-700 mb-2">
-                Gender
-              </label>
-              <select
-                name="gender"
-                value={formData.gender}
-                onChange={handleChange}
-                className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-sky-500 focus:border-transparent bg-gray-50 hover:bg-white transition-colors"
-              >
-                <option value="">Select</option>
-                <option value="male">Male</option>
-                <option value="female">Female</option>
-                <option value="other">Other</option>
-              </select>
+              <span className="font-display font-bold text-lg text-slate-900 dark:text-white">
+                EarlyCare
+              </span>
+              <p className="text-slate-400 text-[10px] leading-none">
+                AI-Powered Preventive Healthcare
+              </p>
             </div>
           </div>
 
-          {/* Password Field */}
-          <div>
-            <label className="block text-sm font-semibold text-gray-700 mb-2">
-              Password
-            </label>
-            <div className="relative">
-              <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                <svg className="w-5 h-5 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
-                </svg>
-              </div>
-              <input
-                type={showPassword ? "text" : "password"}
-                name="password"
-                value={formData.password}
-                onChange={handleChange}
-                className="w-full pl-10 pr-12 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-sky-500 focus:border-transparent bg-gray-50 hover:bg-white transition-colors"
-                placeholder="••••••••"
-                required
-              />
-              <button
-                type="button"
-                onClick={() => setShowPassword(!showPassword)}
-                className="absolute inset-y-0 right-0 pr-3 flex items-center text-gray-400 hover:text-gray-600"
-              >
-                {showPassword ? (
-                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21" />
-                  </svg>
-                ) : (
-                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
-                  </svg>
-                )}
-              </button>
-            </div>
-            <p className="text-xs text-gray-500 mt-1.5 flex items-center gap-1">
-              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-              </svg>
-              Min 8 chars, uppercase, lowercase, digit
-            </p>
-          </div>
+          {/* ─── Header ─── */}
+          <h1 className="font-display font-bold text-[28px] text-[#0f172a] dark:text-white tracking-tight mb-1">
+            Join EarlyCare
+          </h1>
+          <p className="text-slate-500 dark:text-slate-400 text-sm mb-6">
+            Start monitoring your health with AI
+          </p>
 
-          {/* Confirm Password Field */}
-          <div>
-            <label className="block text-sm font-semibold text-gray-700 mb-2">
-              Confirm Password
-            </label>
-            <div className="relative">
-              <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                <svg className="w-5 h-5 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
-                </svg>
-              </div>
-              <input
-                type={showConfirmPassword ? "text" : "password"}
-                name="confirmPassword"
-                value={formData.confirmPassword}
-                onChange={handleChange}
-                className="w-full pl-10 pr-12 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-sky-500 focus:border-transparent bg-gray-50 hover:bg-white transition-colors"
-                placeholder="••••••••"
-                required
-              />
-              <button
-                type="button"
-                onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                className="absolute inset-y-0 right-0 pr-3 flex items-center text-gray-400 hover:text-gray-600"
-              >
-                {showConfirmPassword ? (
-                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21" />
-                  </svg>
-                ) : (
-                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
-                  </svg>
-                )}
-              </button>
-            </div>
-          </div>
-
-          {/* Error Message */}
-          {error && (
-            <div className="p-4 bg-red-50 border border-red-200 text-red-700 rounded-xl text-sm flex items-center gap-2">
-              <svg className="w-5 h-5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-              </svg>
-              {error}
+          {isRegistrationBlocked && (
+            <div className="mb-5 p-3.5 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/20">
+              <p className="text-amber-700 dark:text-amber-300 text-sm font-medium">
+                {siteSettings.maintenanceMode
+                  ? 'Maintenance Break: sign-up is temporarily disabled.'
+                  : 'New registrations are currently disabled.'}
+              </p>
             </div>
           )}
 
-          {/* Submit Button */}
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full bg-gradient-to-r from-sky-600 to-blue-600 text-white py-3.5 rounded-xl font-semibold hover:from-sky-700 hover:to-blue-700 disabled:opacity-50 transition-all shadow-lg hover:shadow-xl transform hover:-translate-y-0.5 flex items-center justify-center gap-2"
-          >
-            {loading ? (
-              <>
-                <svg className="animate-spin h-5 w-5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
-                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-                </svg>
-                Creating Account...
-              </>
-            ) : (
-              <>
-                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M18 9v3m0 0v3m0-3h3m-3 0h-3m-2-5a4 4 0 11-8 0 4 4 0 018 0zM3 20a6 6 0 0112 0v1H3v-1z" />
-                </svg>
-                Create Account
-              </>
+          {/* Step indicator */}
+          <StepIndicator currentStep={step} />
+
+          {/* ─── Server Error ─── */}
+          <AnimatePresence>
+            {serverError && (
+              <motion.div
+                initial={{ opacity: 0, y: -8, height: 0 }}
+                animate={{ opacity: 1, y: 0, height: 'auto' }}
+                exit={{ opacity: 0, y: -8, height: 0 }}
+                className="mb-5 p-3.5 rounded-xl bg-red-50 dark:bg-red-500/10 border border-red-200 dark:border-red-500/20 flex items-start gap-2.5"
+              >
+                <AlertCircle className="w-4 h-4 text-red-500 mt-0.5 flex-shrink-0" />
+                <p className="text-red-700 dark:text-red-400 text-sm">{serverError}</p>
+              </motion.div>
             )}
-          </button>
-        </form>
+          </AnimatePresence>
 
-        <div className="mt-6 text-center">
-          <p className="text-gray-600">
-            Already have an account?{' '}
-            <Link to="/login" className="text-sky-600 font-semibold hover:text-sky-700 transition-colors">
-              Sign In
-            </Link>
-          </p>
-        </div>
+          {/* ─── Step Content (animated) ─── */}
+          <div className="relative overflow-hidden">
+            <AnimatePresence mode="wait" custom={direction}>
+              {/* ═══ STEP 1: Account Details ═══ */}
+              {step === 1 && (
+                <motion.form
+                  key="step1"
+                  custom={direction}
+                  variants={slideVariants}
+                  initial="enter"
+                  animate="center"
+                  exit="exit"
+                  transition={{ duration: 0.3, ease: 'easeInOut' }}
+                  onSubmit={handleStep1}
+                  className="space-y-4"
+                >
+                  <fieldset disabled={isRegistrationBlocked} className="space-y-4">
+                  {/* Full Name */}
+                  <div>
+                    <label className="block text-slate-700 dark:text-[#8b949e] text-sm font-medium mb-1.5">
+                      Full Name
+                    </label>
+                    <div className="relative">
+                      <User className="absolute left-3.5 top-1/2 -translate-y-1/2 w-[18px] h-[18px] text-slate-400" />
+                      <input
+                        type="text"
+                        placeholder="John Doe"
+                        autoComplete="name"
+                        {...step1Form.register('name')}
+                        className={inputBase(step1Form, 'name')}
+                      />
+                      {/* Green check when valid & touched */}
+                      {step1Form.formState.touchedFields.name &&
+                        !step1Form.formState.errors.name &&
+                        step1Form.getValues('name') && (
+                          <Check className="absolute right-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-green-500" strokeWidth={3} />
+                        )}
+                    </div>
+                    <FieldError form={step1Form} name="name" />
+                  </div>
 
-        {/* Footer */}
-        <div className="mt-8 pt-6 border-t border-gray-100 text-center">
-          <p className="text-xs text-gray-500">
-            By creating an account, you agree to our{' '}
-            <a href="#" className="text-sky-600 hover:underline">Terms of Service</a>
-            {' '}and{' '}
-            <a href="#" className="text-sky-600 hover:underline">Privacy Policy</a>
-          </p>
-        </div>
+                  {/* Email */}
+                  <div>
+                    <label className="block text-slate-700 dark:text-[#8b949e] text-sm font-medium mb-1.5">
+                      Email address
+                    </label>
+                    <div className="relative">
+                      <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 w-[18px] h-[18px] text-slate-400" />
+                      <input
+                        type="email"
+                        placeholder="you@example.com"
+                        autoComplete="email"
+                        {...step1Form.register('email')}
+                        className={inputBase(step1Form, 'email')}
+                      />
+                    </div>
+                    <FieldError form={step1Form} name="email" />
+                  </div>
+
+                  {/* Password */}
+                  <div>
+                    <label className="block text-slate-700 dark:text-[#8b949e] text-sm font-medium mb-1.5">
+                      Password
+                    </label>
+                    <div className="relative">
+                      <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-[18px] h-[18px] text-slate-400" />
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        placeholder="Create a strong password"
+                        autoComplete="new-password"
+                        {...step1Form.register('password')}
+                        className={`${inputBase(step1Form, 'password')} !pr-11`}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((p) => !p)}
+                        className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition-colors"
+                      >
+                        {showPassword ? (
+                          <EyeOff className="w-[18px] h-[18px]" />
+                        ) : (
+                          <Eye className="w-[18px] h-[18px]" />
+                        )}
+                      </button>
+                    </div>
+                    <FieldError form={step1Form} name="password" />
+                    <PasswordStrengthMeter password={passwordValue} />
+                  </div>
+
+                  {/* Confirm Password */}
+                  <div>
+                    <label className="block text-slate-700 dark:text-[#8b949e] text-sm font-medium mb-1.5">
+                      Confirm Password
+                    </label>
+                    <div className="relative">
+                      <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-[18px] h-[18px] text-slate-400" />
+                      <input
+                        type={showConfirmPw ? 'text' : 'password'}
+                        placeholder="Re-enter your password"
+                        autoComplete="new-password"
+                        {...step1Form.register('confirmPassword')}
+                        className={`${inputBase(step1Form, 'confirmPassword')} !pr-11`}
+                      />
+                      {/* Match indicator */}
+                      {confirmPwValue && (
+                        <div className="absolute right-3.5 top-1/2 -translate-y-1/2">
+                          {passwordValue === confirmPwValue ? (
+                            <Check className="w-4 h-4 text-green-500" strokeWidth={3} />
+                          ) : (
+                            <X className="w-4 h-4 text-red-400" strokeWidth={3} />
+                          )}
+                        </div>
+                      )}
+                    </div>
+                    <FieldError form={step1Form} name="confirmPassword" />
+                  </div>
+
+                  {/* Continue */}
+                  <motion.button
+                    type="submit"
+                    disabled={isRegistrationBlocked}
+                    whileHover={{ scale: 1.01 }}
+                    whileTap={{ scale: 0.98 }}
+                    className="w-full h-[52px] rounded-xl font-semibold text-base text-white bg-gradient-to-r from-sky-500 via-blue-600 to-indigo-600 shadow-lg shadow-sky-500/25 hover:shadow-xl hover:shadow-sky-500/30 hover:brightness-110 transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    Continue →
+                  </motion.button>
+                  </fieldset>
+                </motion.form>
+              )}
+
+              {/* ═══ STEP 2: Personal Info ═══ */}
+              {step === 2 && (
+                <motion.form
+                  key="step2"
+                  custom={direction}
+                  variants={slideVariants}
+                  initial="enter"
+                  animate="center"
+                  exit="exit"
+                  transition={{ duration: 0.3, ease: 'easeInOut' }}
+                  onSubmit={handleStep2}
+                  className="space-y-5"
+                >
+                  <fieldset disabled={isRegistrationBlocked} className="space-y-5">
+                  {/* Age + Gender row */}
+                  <div className="flex gap-4">
+                    {/* Age */}
+                    <div className="w-[35%]">
+                      <label className="block text-slate-700 dark:text-[#8b949e] text-sm font-medium mb-1.5">
+                        Age
+                      </label>
+                      <div className="relative">
+                        <Calendar className="absolute left-3.5 top-1/2 -translate-y-1/2 w-[18px] h-[18px] text-slate-400" />
+                        <input
+                          type="number"
+                          min="1"
+                          max="120"
+                          placeholder="25"
+                          {...step2Form.register('age')}
+                          className={inputBase(step2Form, 'age')}
+                        />
+                      </div>
+                      <FieldError form={step2Form} name="age" />
+                    </div>
+
+                    {/* Gender */}
+                    <div className="flex-1">
+                      <label className="block text-slate-700 dark:text-[#8b949e] text-sm font-medium mb-1.5">
+                        Gender
+                      </label>
+                      <div className="flex gap-2">
+                        {GENDERS.map((g) => {
+                          const selected =
+                            step2Form.watch('gender') === g.toLowerCase();
+                          return (
+                            <button
+                              key={g}
+                              type="button"
+                              onClick={() =>
+                                step2Form.setValue('gender', g.toLowerCase(), {
+                                  shouldValidate: true,
+                                  shouldTouch: true,
+                                })
+                              }
+                              className={`
+                                flex-1 h-12 rounded-xl text-sm font-medium
+                                transition-all duration-200 border
+                                ${
+                                  selected
+                                    ? 'bg-sky-50 dark:bg-sky-500/10 border-sky-500 text-sky-700 dark:text-sky-400 shadow-sm'
+                                    : 'bg-white dark:bg-[#161b22] border-slate-200 dark:border-[#30363d] text-slate-600 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-500'
+                                }
+                              `}
+                            >
+                              <span className="flex items-center justify-center gap-1.5">
+                                {selected && (
+                                  <div className="w-1.5 h-1.5 rounded-full bg-sky-500" />
+                                )}
+                                {g}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <FieldError form={step2Form} name="gender" />
+                    </div>
+                  </div>
+
+                  {/* Blood Type */}
+                  <div>
+                    <label className="block text-slate-700 dark:text-[#8b949e] text-sm font-medium mb-1.5">
+                      Blood Type{' '}
+                      <span className="text-slate-400 font-normal">(optional)</span>
+                    </label>
+                    <div className="flex flex-wrap gap-2">
+                      {BLOOD_TYPES.map((bt) => {
+                        const selected = step2Form.watch('bloodType') === bt;
+                        return (
+                          <button
+                            key={bt}
+                            type="button"
+                            onClick={() =>
+                              step2Form.setValue(
+                                'bloodType',
+                                selected ? '' : bt,
+                                { shouldValidate: true }
+                              )
+                            }
+                            className={`
+                              px-4 h-11 rounded-xl text-sm font-medium
+                              transition-all duration-200 border
+                              ${
+                                selected
+                                  ? 'bg-sky-50 dark:bg-sky-500/10 border-sky-500 text-sky-700 dark:text-sky-400 shadow-sm'
+                                  : 'bg-white dark:bg-[#161b22] border-slate-200 dark:border-[#30363d] text-slate-600 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-500'
+                              }
+                            `}
+                          >
+                            {bt}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Back / Submit row */}
+                  <div className="flex gap-3 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDirection(-1);
+                        setStep(1);
+                      }}
+                      className="h-[52px] px-5 rounded-xl border border-slate-200 dark:border-[#30363d] text-slate-600 dark:text-slate-300 font-medium text-sm hover:bg-slate-50 dark:hover:bg-[#161b22] transition-all duration-200"
+                    >
+                      ← Back
+                    </button>
+                    <motion.button
+                      type="submit"
+                      disabled={loading || success}
+                      whileHover={!loading ? { scale: 1.01 } : {}}
+                      whileTap={!loading ? { scale: 0.98 } : {}}
+                      className={`
+                        flex-1 h-[52px] rounded-xl font-semibold text-base text-white
+                        transition-all duration-200 relative overflow-hidden
+                        disabled:cursor-not-allowed
+                        ${
+                          success
+                            ? 'bg-green-500 shadow-lg shadow-green-500/30'
+                            : 'bg-gradient-to-r from-sky-500 via-blue-600 to-indigo-600 shadow-lg shadow-sky-500/25 hover:shadow-xl hover:shadow-sky-500/30 hover:brightness-110'
+                        }
+                      `}
+                    >
+                      <AnimatePresence mode="wait">
+                        {loading ? (
+                          <motion.span
+                            key="loading"
+                            initial={{ opacity: 0 }}
+                            animate={{ opacity: 1 }}
+                            exit={{ opacity: 0 }}
+                            className="flex items-center justify-center gap-2"
+                          >
+                            <Loader2 className="w-5 h-5 animate-spin" />
+                            Creating your account...
+                          </motion.span>
+                        ) : (
+                          <motion.span
+                            key="idle"
+                            initial={{ opacity: 0 }}
+                            animate={{ opacity: 1 }}
+                            exit={{ opacity: 0 }}
+                          >
+                            Complete Sign Up
+                          </motion.span>
+                        )}
+                      </AnimatePresence>
+                    </motion.button>
+                  </div>
+                      disabled={isRegistrationBlocked || loading || success}
+                  </fieldset>
+                </motion.form>
+              )}
+
+              {/* ═══ STEP 3: Success ═══ */}
+              {step === 3 && (
+                <motion.div
+                  key="step3"
+                  custom={direction}
+                  variants={slideVariants}
+                  initial="enter"
+                  animate="center"
+                  transition={{ duration: 0.3, ease: 'easeInOut' }}
+                  className="text-center py-10"
+                >
+                  <motion.div
+                    initial={{ scale: 0 }}
+                    animate={{ scale: 1 }}
+                    transition={{
+                      type: 'spring',
+                      stiffness: 200,
+                      damping: 15,
+                      delay: 0.1,
+                    }}
+                    className="w-16 h-16 rounded-full bg-green-500 flex items-center justify-center mx-auto mb-5 shadow-lg shadow-green-500/30"
+                  >
+                    <Check className="w-8 h-8 text-white" strokeWidth={3} />
+                  </motion.div>
+                  <motion.h2
+                    initial={{ opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ delay: 0.3 }}
+                    className="font-display font-bold text-2xl text-slate-900 dark:text-white mb-2"
+                  >
+                    Welcome to EarlyCare! 🎉
+                  </motion.h2>
+                  <motion.p
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    transition={{ delay: 0.5 }}
+                    className="text-slate-500 dark:text-slate-400 text-sm"
+                  >
+                    Redirecting you to your dashboard...
+                  </motion.p>
+                  <motion.div
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    transition={{ delay: 0.7 }}
+                    className="mt-4"
+                  >
+                    <Loader2 className="w-5 h-5 animate-spin text-sky-500 mx-auto" />
+                  </motion.div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+
+          {/* ─── Bottom links ─── */}
+          {step < 3 && (
+            <div className="mt-6 space-y-3">
+              <p className="text-center text-sm text-slate-500 dark:text-[#8b949e]">
+                Already have an account?{' '}
+                <Link
+                  to="/login"
+                  className="text-sky-600 dark:text-[#58a6ff] font-semibold hover:underline"
+                >
+                  Sign in →
+                </Link>
+              </p>
+              <p className="text-center text-[12px] text-slate-400 dark:text-slate-500 leading-relaxed">
+                By signing up, you agree to our{' '}
+                <span className="underline cursor-pointer">Terms of Service</span>{' '}
+                and{' '}
+                <span className="underline cursor-pointer">Privacy Policy</span>.
+              </p>
+            </div>
+          )}
+        </motion.div>
       </div>
     </div>
   );

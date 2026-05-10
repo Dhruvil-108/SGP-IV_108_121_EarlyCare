@@ -1,12 +1,17 @@
 import axios from 'axios';
+import { showToast } from '../utils/toast';
 
 // API Base Configuration
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+const CHATBOT_BASE_URL = import.meta.env.VITE_CHATBOT_API_URL
+  || API_BASE_URL.replace(/\/api\/?$/, '')
+  || 'http://localhost:5000';
 
 console.log('\n' + '='.repeat(70));
 console.log('API SERVICE INITIALIZED');
 console.log('='.repeat(70));
 console.log('API Base URL:', API_BASE_URL);
+console.log('Chatbot Base URL:', CHATBOT_BASE_URL);
 console.log('API Host:', new URL(API_BASE_URL).hostname);
 console.log('API Port:', new URL(API_BASE_URL).port || 'default');
 console.log('='.repeat(70) + '\n');
@@ -87,11 +92,16 @@ api.interceptors.response.use(
     
     console.error('❌'.repeat(35) + '\n');
     
-    if (error.response?.status === 401) {
-      console.log('Unauthorized - clearing token and redirecting to login');
-      localStorage.removeItem('authToken');
-      localStorage.removeItem('user');
-      window.location.href = '/login';
+    if (!error.response) {
+      showToast.error('No connection', 'Check your internet and try again.');
+    } else if (error.response?.status === 401) {
+      showToast.error('Session expired', 'Please sign in again.');
+      ['authToken', 'userRole', 'userName', 'userEmail', 'userId', 'token', 'user'].forEach(
+        (k) => localStorage.removeItem(k)
+      );
+      window.dispatchEvent(new Event('app-logout'));
+    } else if (error.response?.status === 500) {
+      showToast.error('Server error', 'Something went wrong on our end.');
     }
     return Promise.reject(error);
   }
@@ -104,6 +114,7 @@ export const authAPI = {
   logout: () => api.post('/auth/logout'),
   getProfile: () => api.get('/auth/profile'),
   updateProfile: (userData) => api.put('/auth/profile', userData),
+  getSiteSettings: () => api.get('/auth/site-settings'),
   // Forgot Password endpoints
   forgotPassword: (data) => api.post('/auth/forgot-password', data),
   verifyResetOTP: (data) => api.post('/auth/verify-reset-otp', data),
@@ -145,7 +156,13 @@ export const reportAPI = {
 
 // Risk prediction endpoints
 export const riskAPI = {
-  predictRisk: (parameters) => api.post('/risk/predict', parameters),
+  predictRisk: (parameters, disease = null) => {
+    const payload = { parameters };
+    if (disease) {
+      payload.disease = disease;
+    }
+    return api.post('/risk/predict', payload);
+  },
   getRiskHistory: () => api.get('/risk/history'),
   getPreventiveSuggestions: (reportId) => api.get(`/risk/suggestions/${reportId}`),
 };
@@ -166,6 +183,19 @@ export const notificationsAPI = {
   markAllAsRead: () => api.put('/auth/notifications/read-all'),
   deleteNotification: (notificationId) => api.delete(`/auth/notifications/${notificationId}`),
   deleteAllNotifications: () => api.delete('/auth/notifications/delete-all'),
+};
+
+const chatbotClient = axios.create({
+  baseURL: CHATBOT_BASE_URL,
+  headers: {
+    'Content-Type': 'application/json',
+  },
+  timeout: 30000,
+});
+
+export const chatbotAPI = {
+  sendQuery: (query) => chatbotClient.post('/chatbot/elita', { query }),
+  sendMedoraQuery: (query) => chatbotClient.post('/chatbot/medora', { query }),
 };
 
 export default api;

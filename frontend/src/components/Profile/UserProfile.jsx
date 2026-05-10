@@ -1,5 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { authAPI } from '../../services/api';
+import { showToast } from '../../utils/toast';
+import FancySelect from '../Common/FancySelect';
 
 function UserProfile() {
   const [user, setUser] = useState(null);
@@ -50,23 +52,20 @@ function UserProfile() {
   const handlePhotoChange = (e) => {
     const file = e.target.files[0];
     if (file) {
-      // Check file size (limit to 5MB)
       if (file.size > 5 * 1024 * 1024) {
+        showToast.error('Image too large', 'Image size should be less than 5MB.');
         setError('Image size should be less than 5MB');
         return;
       }
-      
       const reader = new FileReader();
       reader.onloadend = () => {
         const base64Data = reader.result;
-        console.log('Profile photo converted to base64, size:', base64Data.length);
         setProfilePhoto(base64Data);
-        setFormData(prev => ({
-          ...prev,
-          profile_photo: base64Data
-        }));
+        setFormData(prev => ({ ...prev, profile_photo: base64Data }));
+        showToast.success('Photo updated', 'New profile photo is live.');
       };
       reader.onerror = () => {
+        showToast.error('Image error', 'Failed to read image file.');
         setError('Failed to read image file');
       };
       reader.readAsDataURL(file);
@@ -78,40 +77,31 @@ function UserProfile() {
       setError('');
       setSuccess('');
       
-      // Validate email format if email was changed
       if (formData.email && formData.email !== user?.email) {
         const emailRegex = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
         if (!emailRegex.test(formData.email)) {
+          showToast.error('Invalid email', 'Please enter a valid email address.');
           setError('Please enter a valid email address');
           return;
         }
       }
       
-      console.log('Saving profile with data:', formData);
       const response = await authAPI.updateProfile(formData);
-      console.log('Profile update response:', response);
-      
       const updatedUser = response.data.user || formData;
       setUser(updatedUser);
       setFormData(updatedUser);
       
-      // Update email in localStorage if it was changed
       if (response.data.email_updated) {
         localStorage.setItem('userEmail', updatedUser.email);
-        console.log('Email updated in localStorage:', updatedUser.email);
       }
-      
-      // Dispatch custom event to notify Navbar of profile update
       window.dispatchEvent(new Event('userProfileUpdated'));
-      
       setEditMode(false);
+      showToast.success('Profile updated', 'Your changes have been saved.');
       setSuccess('Profile updated successfully');
       setTimeout(() => setSuccess(''), 3000);
     } catch (err) {
-      console.error('Profile update error:', err);
-      console.error('Error response:', err.response);
       const errorMsg = err.response?.data?.error || err.message || 'Failed to update profile';
-      console.error('Final error message:', errorMsg);
+      showToast.error('Update failed', 'Could not update profile. Try again.');
       setError(errorMsg);
     }
   };
@@ -301,17 +291,15 @@ function UserProfile() {
                   <label className="block text-sm font-semibold text-gray-700 mb-2">
                     Gender
                   </label>
-                  <select
-                    name="gender"
+                  <FancySelect
                     value={formData.gender || ''}
-                    onChange={handleChange}
-                    className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:ring-2 focus:ring-sky-500 focus:border-transparent bg-gray-50 hover:bg-white transition-colors"
+                    onChange={(e) => handleChange({ target: { name: 'gender', value: e.target.value } })}
                   >
                     <option value="">Select Gender</option>
                     <option value="Male">Male</option>
                     <option value="Female">Female</option>
                     <option value="Other">Other</option>
-                  </select>
+                  </FancySelect>
                 </div>
 
                 <div>
@@ -333,11 +321,9 @@ function UserProfile() {
                   <label className="block text-sm font-semibold text-gray-700 mb-2">
                     Blood Type
                   </label>
-                  <select
-                    name="blood_type"
+                  <FancySelect
                     value={formData.blood_type || ''}
-                    onChange={handleChange}
-                    className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:ring-2 focus:ring-sky-500 focus:border-transparent bg-gray-50 hover:bg-white transition-colors"
+                    onChange={(e) => handleChange({ target: { name: 'blood_type', value: e.target.value } })}
                   >
                     <option value="">Select Blood Type</option>
                     <option value="A+">A+</option>
@@ -348,7 +334,7 @@ function UserProfile() {
                     <option value="O-">O-</option>
                     <option value="AB+">AB+</option>
                     <option value="AB-">AB-</option>
-                  </select>
+                  </FancySelect>
                 </div>
               </div>
 

@@ -1,297 +1,211 @@
 /**
- * AdminLayout Component
- * =====================
- * Main layout wrapper for all admin pages.
- * Provides sidebar navigation, header, and content area.
- * 
- * Features:
- * - Responsive sidebar navigation
- * - Admin header with user info
- * - Breadcrumb navigation
- * - Mobile-friendly collapsible menu
- * - Professional green theme
+ * Admin Layout — Unified Slate Dark Theme
+ * ========================================
+ * Clean, modern dark admin panel shell.
+ * Consistent slate-900 palette throughout.
  */
 
 import React, { useState } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { NavLink, useNavigate, useLocation } from 'react-router-dom';
+import { motion, AnimatePresence } from 'framer-motion';
 import {
-  HomeIcon,
-  UsersIcon,
-  DocumentTextIcon,
-  ChartBarIcon,
-  CogIcon,
-  ShieldCheckIcon,
-  ClipboardDocumentListIcon,
-  ArrowLeftOnRectangleIcon,
-  Bars3Icon,
-  XMarkIcon,
-  BellIcon,
-  BellAlertIcon,
-  ChartPieIcon,
-  Cog6ToothIcon
-} from '@heroicons/react/24/outline';
-import Logo from '../Common/Logo';
+  LayoutDashboard, Users, FileBarChart, BrainCircuit, Server,
+  Shield, Bell, Settings, AlertTriangle, BarChart3, ChevronLeft,
+  ChevronRight, LogOut, Stethoscope, Menu, X
+} from 'lucide-react';
 
-/**
- * Navigation items configuration
- * Each item has: name, path, icon, description
- */
-const navigationItems = [
-  {
-    name: 'Dashboard',
-    path: '/admin',
-    icon: HomeIcon,
-    description: 'System overview and metrics'
-  },
-  {
-    name: 'Analytics',
-    path: '/admin/analytics',
-    icon: ChartPieIcon,
-    description: 'Advanced analytics & insights'
-  },
-  {
-    name: 'Health Alerts',
-    path: '/admin/alerts',
-    icon: BellAlertIcon,
-    description: 'High-risk patient alerts'
-  },
-  {
-    name: 'User Management',
-    path: '/admin/users',
-    icon: UsersIcon,
-    description: 'Manage user accounts'
-  },
-  {
-    name: 'Reports',
-    path: '/admin/reports',
-    icon: DocumentTextIcon,
-    description: 'Monitor uploaded reports'
-  },
-  {
-    name: 'Predictions',
-    path: '/admin/predictions',
-    icon: ChartBarIcon,
-    description: 'Risk prediction monitoring'
-  },
-  {
-    name: 'Notifications',
-    path: '/admin/notifications',
-    icon: BellIcon,
-    description: 'Admin notifications'
-  },
-  {
-    name: 'System',
-    path: '/admin/system',
-    icon: CogIcon,
-    description: 'ML model and system status'
-  },
-  {
-    name: 'Audit Logs',
-    path: '/admin/audit',
-    icon: ClipboardDocumentListIcon,
-    description: 'View admin action history'
-  },
-  {
-    name: 'Settings',
-    path: '/admin/settings',
-    icon: Cog6ToothIcon,
-    description: 'System configuration'
-  }
+const navItems = [
+  { path: '/admin/dashboard', label: 'Dashboard', icon: LayoutDashboard },
+  { path: '/admin/users', label: 'Users', icon: Users },
+  { path: '/admin/reports', label: 'Reports', icon: FileBarChart },
+  { path: '/admin/predictions', label: 'Predictions', icon: BrainCircuit },
+  { path: '/admin/analytics', label: 'Analytics', icon: BarChart3 },
+  { path: '/admin/health-alerts', label: 'Health Alerts', icon: AlertTriangle },
+  { path: '/admin/system', label: 'System', icon: Server },
+  { path: '/admin/audit-logs', label: 'Audit Logs', icon: Shield },
+  { path: '/admin/notifications', label: 'Notifications', icon: Bell },
+  { path: '/admin/settings', label: 'Settings', icon: Settings },
 ];
 
-const AdminLayout = ({ children }) => {
-  const [sidebarOpen, setSidebarOpen] = useState(false);
-  const location = useLocation();
+const AdminLayout = ({ children, setIsAuthenticated, setIsAdmin }) => {
+  const [collapsed, setCollapsed] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
   const navigate = useNavigate();
+  const location = useLocation();
 
-  // Get current user from localStorage
-  const userName = localStorage.getItem('userName') || 'Admin';
-  const userEmail = localStorage.getItem('userEmail') || 'admin@earlycare.com';
-
-  /**
-   * Handle admin logout
-   * Clears auth data and redirects to login
-   */
+  // Proper logout: clear ALL localStorage keys + reset React state
   const handleLogout = () => {
-    localStorage.removeItem('authToken');
-    localStorage.removeItem('userRole');
-    localStorage.removeItem('userName');
-    localStorage.removeItem('userEmail');
-    localStorage.removeItem('userId');
-    navigate('/login');
-    window.location.reload();
+    ['authToken', 'userRole', 'userName', 'userEmail', 'userId', 'token', 'user'].forEach(
+      (k) => localStorage.removeItem(k)
+    );
+    if (setIsAuthenticated) setIsAuthenticated(false);
+    if (setIsAdmin) setIsAdmin(false);
+    window.dispatchEvent(new Event('app-logout'));
+    navigate('/login', { replace: true });
   };
 
-  /**
-   * Check if a nav item is currently active
-   */
-  const isActiveRoute = (path) => {
-    if (path === '/admin') {
-      return location.pathname === '/admin' || location.pathname === '/admin/dashboard';
-    }
-    return location.pathname.startsWith(path);
+  // Check if a nav item is active (also handle /admin exact path)
+  const isItemActive = (itemPath) => {
+    if (location.pathname === itemPath) return true;
+    if (itemPath === '/admin/dashboard' && location.pathname === '/admin') return true;
+    return false;
   };
 
-  /**
-   * Get current page title from navigation
-   */
-  const getCurrentPageTitle = () => {
-    const currentItem = navigationItems.find(item => isActiveRoute(item.path));
-    return currentItem?.name || 'Admin Panel';
+  const sidebarW = collapsed ? 'w-20' : 'w-64';
+
+  /* ─── Sidebar link renderer ─── */
+  const renderNavLink = (item, onClick) => {
+    const active = isItemActive(item.path);
+    return (
+      <NavLink
+        key={item.path}
+        to={item.path}
+        onClick={onClick}
+        className={() =>
+          `flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-all duration-200
+           ${active
+            ? 'bg-[#DFF7E8] text-[#1F8F5E] border-l-[3px] border-[#2CB97D]'
+            : 'text-white hover:bg-[#2CB97D]/15 hover:text-white border-l-[3px] border-transparent'
+          }`
+        }
+      >
+        <item.icon className={`w-5 h-5 shrink-0 ${active ? 'text-[#1F8F5E]' : 'text-white'}`} />
+        {!collapsed && <span className="truncate">{item.label}</span>}
+      </NavLink>
+    );
   };
 
   return (
-    <div className="min-h-screen bg-gray-50">
-      {/* Mobile sidebar backdrop */}
-      {sidebarOpen && (
-        <div
-          className="fixed inset-0 z-40 bg-gray-600 bg-opacity-75 lg:hidden"
-          onClick={() => setSidebarOpen(false)}
-        />
-      )}
-
-      {/* Sidebar - Professional Green Theme */}
+    <div className="admin-theme flex h-screen bg-[#F4FDF7] text-[#1A2E22] overflow-hidden">
+      {/* ── Desktop Sidebar ── */}
       <aside
-        className={`fixed inset-y-0 left-0 z-50 w-64 bg-gradient-to-b from-emerald-800 to-emerald-900 transform transition-transform duration-300 ease-in-out lg:translate-x-0 ${
-          sidebarOpen ? 'translate-x-0' : '-translate-x-full'
-        }`}
+        className={`hidden lg:flex flex-col ${sidebarW} transition-all duration-300 ease-in-out
+                     admin-sidebar bg-[#1F3D2C] border-r border-[#DFF7E8] relative z-30`}
       >
-        {/* Sidebar header */}
-        <div className="flex items-center justify-between h-16 px-4 bg-emerald-950">
-          <div className="flex items-center space-x-2">
-            <Logo 
-              className="w-10 h-10" 
-              showText={false} 
-              variant="admin"
-            />
-            <div>
-              <span className="text-xl font-bold text-white">EarlyCare</span>
-              <span className="block text-xs text-emerald-300">Admin Console</span>
-            </div>
+        {/* Logo */}
+        <div className="flex items-center gap-3 px-5 py-5 border-b border-[#DFF7E8]">
+          <div className="w-9 h-9 rounded-xl bg-[#DFF7E8] flex items-center justify-center shrink-0">
+            <Stethoscope className="w-5 h-5 text-[#1F8F5E]" />
           </div>
-          <button
-            onClick={() => setSidebarOpen(false)}
-            className="lg:hidden text-emerald-300 hover:text-white"
-          >
-            <XMarkIcon className="w-6 h-6" />
-          </button>
+          {!collapsed && (
+            <motion.span
+              initial={{ opacity: 0, width: 0 }}
+              animate={{ opacity: 1, width: 'auto' }}
+              exit={{ opacity: 0, width: 0 }}
+              className="text-lg font-display font-bold text-white whitespace-nowrap"
+            >
+              EarlyCare
+            </motion.span>
+          )}
         </div>
 
-        {/* Admin badge */}
-        <div className="px-4 py-3 bg-emerald-800/50 border-b border-emerald-700">
-          <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500 text-white shadow-sm">
-            <ShieldCheckIcon className="w-3.5 h-3.5 mr-1" />
-            Administrator
-          </span>
-        </div>
-
-        {/* Navigation */}
-        <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
-          {navigationItems.map((item) => {
-            const isActive = isActiveRoute(item.path);
-            return (
-              <Link
-                key={item.name}
-                to={item.path}
-                onClick={() => setSidebarOpen(false)}
-                className={`group flex items-center px-3 py-2.5 text-sm font-medium rounded-lg transition-all duration-200 ${
-                  isActive
-                    ? 'bg-emerald-600 text-white shadow-md'
-                    : 'text-emerald-100 hover:bg-emerald-700/50 hover:text-white'
-                }`}
-              >
-                <item.icon
-                  className={`mr-3 h-5 w-5 flex-shrink-0 ${
-                    isActive ? 'text-white' : 'text-emerald-300 group-hover:text-white'
-                  }`}
-                />
-                <span>{item.name}</span>
-                {isActive && (
-                  <span className="ml-auto w-1.5 h-1.5 rounded-full bg-white"></span>
-                )}
-              </Link>
-            );
-          })}
+        {/* Nav */}
+        <nav className="flex-1 py-4 px-3 space-y-1 overflow-y-auto scrollbar-thin">
+          {navItems.map((item) => renderNavLink(item))}
         </nav>
 
-        {/* Sidebar footer */}
-        <div className="flex-shrink-0 p-4 border-t border-emerald-700">
-          {/* Admin Profile */}
-          <div className="flex items-center mb-4 p-2 rounded-lg bg-emerald-800/50">
-            <div className="h-10 w-10 rounded-full bg-emerald-500 flex items-center justify-center shadow-inner">
-              <span className="text-sm font-bold text-white">
-                {userName.charAt(0).toUpperCase()}
-              </span>
-            </div>
-            <div className="ml-3 overflow-hidden">
-              <p className="text-sm font-medium text-white truncate">{userName}</p>
-              <p className="text-xs text-emerald-300 truncate">{userEmail}</p>
-            </div>
-          </div>
-          
-          {/* Logout button */}
+        {/* Collapse + Logout */}
+        <div className="px-3 py-3 border-t border-[#DFF7E8] space-y-1">
           <button
             onClick={handleLogout}
-            className="flex items-center w-full px-3 py-2.5 text-sm font-medium text-emerald-100 rounded-lg hover:bg-red-600/80 hover:text-white transition-colors"
+            className="flex items-center gap-3 w-full px-3 py-2.5 rounded-xl text-sm font-medium
+                       text-white hover:bg-[#E05C5C]/10 hover:text-[#E05C5C] transition-all duration-200"
           >
-            <ArrowLeftOnRectangleIcon className="w-5 h-5 mr-3" />
-            Sign Out
+            <LogOut className="w-5 h-5 shrink-0" />
+            {!collapsed && <span>Logout</span>}
+          </button>
+          <button
+            onClick={() => setCollapsed(!collapsed)}
+            className="flex items-center justify-center w-full py-2 rounded-xl
+                       text-white hover:bg-[#2CB97D]/15 hover:text-white transition-colors"
+          >
+            {collapsed ? <ChevronRight className="w-5 h-5" /> : <ChevronLeft className="w-5 h-5" />}
+            {!collapsed && <span className="ml-2 text-sm">Collapse</span>}
           </button>
         </div>
       </aside>
 
-      {/* Main content area */}
-      <div className="lg:pl-64">
-        {/* Top header - Green Theme */}
-        <header className="sticky top-0 z-30 bg-white shadow-sm border-b border-gray-200">
-          <div className="flex items-center justify-between h-16 px-4 sm:px-6 lg:px-8">
-            {/* Mobile menu button */}
-            <button
-              onClick={() => setSidebarOpen(true)}
-              className="lg:hidden text-gray-500 hover:text-emerald-600"
+      {/* ── Mobile Sidebar ── */}
+      <AnimatePresence>
+        {mobileOpen && (
+          <>
+            <motion.div
+              initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+              className="fixed inset-0 bg-black/60 z-40 lg:hidden"
+              onClick={() => setMobileOpen(false)}
+            />
+            <motion.aside
+              initial={{ x: -280 }} animate={{ x: 0 }} exit={{ x: -280 }}
+              transition={{ type: 'spring', damping: 25, stiffness: 250 }}
+              className="fixed left-0 top-0 bottom-0 w-[280px] admin-sidebar bg-[#1F3D2C] border-r border-[#DFF7E8] z-50 lg:hidden flex flex-col"
             >
-              <Bars3Icon className="w-6 h-6" />
-            </button>
-
-            {/* Page title */}
-            <div className="hidden sm:block">
-              <h1 className="text-xl font-bold text-gray-900">
-                {getCurrentPageTitle()}
-              </h1>
-              <p className="text-xs text-gray-500">
-                Healthcare Administration Portal
-              </p>
-            </div>
-
-            {/* Header right section */}
-            <div className="flex items-center space-x-4">
-              {/* Notifications */}
-              <button className="relative p-2 text-gray-400 hover:text-emerald-600 transition-colors">
-                <BellIcon className="w-6 h-6" />
-                <span className="absolute top-1 right-1 block h-2 w-2 rounded-full bg-emerald-500 ring-2 ring-white" />
-              </button>
-
-              {/* Admin info (mobile) */}
-              <div className="lg:hidden flex items-center">
-                <div className="h-9 w-9 rounded-full bg-emerald-600 flex items-center justify-center shadow">
-                  <span className="text-sm font-medium text-white">
-                    {userName.charAt(0).toUpperCase()}
-                  </span>
+              <div className="flex items-center justify-between px-5 py-4 border-b border-[#DFF7E8]">
+                <div className="flex items-center gap-3">
+                  <div className="w-9 h-9 rounded-xl bg-[#DFF7E8] flex items-center justify-center">
+                    <Stethoscope className="w-5 h-5 text-[#1F8F5E]" />
+                  </div>
+                  <span className="text-lg font-display font-bold text-white">EarlyCare</span>
                 </div>
+                <button onClick={() => setMobileOpen(false)} className="p-2 text-white hover:text-white">
+                  <X className="w-5 h-5" />
+                </button>
               </div>
+              <nav className="flex-1 py-4 px-3 space-y-1 overflow-y-auto">
+                {navItems.map((item) => renderNavLink(item, () => setMobileOpen(false)))}
+              </nav>
+              <div className="px-3 py-3 border-t border-[#DFF7E8]">
+                <button onClick={handleLogout}
+                  className="flex items-center gap-3 w-full px-3 py-2.5 rounded-xl text-sm font-medium text-white hover:bg-[#E05C5C]/10 hover:text-[#E05C5C] transition-all">
+                  <LogOut className="w-5 h-5" /> Logout
+                </button>
+              </div>
+            </motion.aside>
+          </>
+        )}
+      </AnimatePresence>
 
-              {/* Status badge */}
-              <div className="hidden sm:flex items-center space-x-2 px-3 py-1.5 bg-emerald-50 rounded-full border border-emerald-200">
-                <span className="w-2 h-2 bg-emerald-500 rounded-full animate-pulse"></span>
-                <span className="text-xs font-medium text-emerald-700">System Online</span>
-              </div>
+      {/* ── Main Content Area ── */}
+      <div className="admin-content flex-1 flex flex-col min-w-0 overflow-hidden">
+        {/* Top Bar */}
+        <header className="h-14 bg-[#FFFFFF] backdrop-blur-lg border-b border-[#DFF7E8] flex items-center justify-between px-6 shrink-0 z-20">
+          <div className="flex items-center gap-4">
+            <button
+              onClick={() => setMobileOpen(true)}
+              className="lg:hidden p-2 text-[#7AA98A] hover:text-[#1A2E22] hover:bg-[#DFF7E8] rounded-xl transition-colors"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <div>
+              <h2 className="text-base font-display font-semibold text-[#1A2E22]">Admin Panel</h2>
+              <p className="text-xs text-[#7AA98A]">EarlyCare Healthcare Platform</p>
             </div>
+          </div>
+          <div className="flex items-center gap-3">
+            <div className="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#DFF7E8] border border-[#DFF7E8]">
+              <span className="w-2 h-2 rounded-full bg-[#2CB97D] animate-pulse" />
+              <span className="text-xs text-[#2CB97D] font-medium">Online</span>
+            </div>
+            <button
+              onClick={handleLogout}
+              className="flex items-center gap-2 px-3 py-2 rounded-xl text-sm font-medium
+                         text-[#7AA98A] hover:text-[#E05C5C] hover:bg-[#E05C5C]/10 transition-all duration-200"
+            >
+              <LogOut className="w-4 h-4" />
+              <span className="hidden sm:inline">Logout</span>
+            </button>
           </div>
         </header>
 
-        {/* Main content */}
-        <main className="py-6 px-4 sm:px-6 lg:px-8 bg-gray-50 min-h-[calc(100vh-4rem)]">
-          {children}
+        {/* Page Content */}
+        <main className="flex-1 overflow-y-auto p-6 bg-[#F4FDF7]">
+          <motion.div
+            key={location.pathname}
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.25 }}
+          >
+            {children}
+          </motion.div>
         </main>
       </div>
     </div>

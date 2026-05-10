@@ -1,0 +1,20 @@
+{
+  "version": "future-risk-regression-v1",
+  "model_type": "regression",
+  "risk_score_range": [
+    0,
+    100
+  ],
+  "supported_diseases": [
+    "diabetes",
+    "heart_disease",
+    "hypertension",
+    "cholesterol"
+  ],
+  "artifacts": {
+    "diabetes": "diabetes_future_risk.joblib",
+    "heart_disease": "heart_disease_future_risk.joblib",
+    "hypertension": "hypertension_future_risk.joblib",
+    "cholesterol": "cholesterol_future_risk.joblib"
+  }
+}

@@ -56,14 +56,15 @@ adminApi.interceptors.response.use(
     console.error('[Admin API] Error:', error.response?.status, error.response?.data);
     
     if (error.response?.status === 401) {
-      // Unauthorized - redirect to login
-      localStorage.removeItem('authToken');
-      localStorage.removeItem('user');
-      window.location.href = '/login';
+      // Unauthorized – clear session and let React Router redirect
+      ['authToken', 'userRole', 'userName', 'userEmail', 'userId', 'token', 'user'].forEach(
+        (k) => localStorage.removeItem(k)
+      );
+      window.dispatchEvent(new Event('app-logout'));
     } else if (error.response?.status === 403) {
-      // Forbidden - not an admin
-      console.error('Admin access required');
-      window.location.href = '/dashboard';
+      // Forbidden – user is authenticated but not an admin
+      console.error('[Admin API] Admin access required');
+      window.dispatchEvent(new Event('admin-access-denied'));
     }
     
     return Promise.reject(error);
@@ -121,6 +122,32 @@ export const getUserDetails = (userId) =>
  */
 export const updateUserStatus = (userId, status, reason = '') =>
   adminApi.put(`/users/${userId}/status`, { status, reason });
+
+/**
+ * Create a new user account
+ * @param {Object} userData - New user payload
+ * @returns {Promise} Created user details
+ */
+export const createUser = (userData) =>
+  adminApi.post('/users', userData);
+
+/**
+ * Update an existing user account
+ * @param {string} userId - User ObjectId
+ * @param {Object} userData - Fields to update
+ * @returns {Promise} Updated user details
+ */
+export const updateUser = (userId, userData) =>
+  adminApi.put(`/users/${userId}`, userData);
+
+/**
+ * Delete a user account
+ * @param {string} userId - User ObjectId
+ * @param {boolean} hardDelete - Permanently delete user (default true)
+ * @returns {Promise} Delete response
+ */
+export const deleteUser = (userId, hardDelete = true) =>
+  adminApi.delete(`/users/${userId}`, { params: { hard: hardDelete } });
 
 // =============================================================================
 // REPORT MONITORING ENDPOINTS
@@ -197,6 +224,14 @@ export const getExtractionStats = (days = 7) =>
  */
 export const getPredictionErrors = (params = {}) =>
   adminApi.get('/system/prediction-errors', { params });
+
+/**
+ * Alias for getPredictionErrors (used by SystemMonitoring)
+ * @param {Object} params - Query parameters
+ * @returns {Promise} Prediction error summary and logs
+ */
+export const getPredictionStats = (params = {}) =>
+  adminApi.get('/system/prediction-stats', { params });
 
 // =============================================================================
 // AUDIT LOG ENDPOINTS

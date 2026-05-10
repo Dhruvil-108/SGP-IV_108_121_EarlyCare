@@ -18,6 +18,32 @@ def get_db():
     client = MongoClient(current_app.config['MONGO_URI'])
     return client.earlycare
 
+
+def get_public_site_settings(db):
+    """Get the public settings needed by login and signup screens."""
+    settings = db.system_settings.find_one({'type': 'global'}) or {}
+    general = settings.get('general', {}) if isinstance(settings, dict) else {}
+
+    return {
+        'siteName': general.get('siteName', 'EarlyCare'),
+        'siteDescription': general.get('siteDescription', 'AI-Powered Preventive Healthcare Platform'),
+        'maintenanceMode': general.get('maintenanceMode', False),
+        'allowRegistrations': general.get('allowRegistrations', general.get('allowRegistration', True)),
+    }
+
+
+@auth_bp.route('/site-settings', methods=['GET'])
+def site_settings():
+    """Get public site settings for auth pages."""
+    try:
+        db = get_db()
+        return jsonify({
+            'message': 'Site settings retrieved',
+            'settings': get_public_site_settings(db)
+        }), 200
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
 @auth_bp.route('/signup', methods=['POST'])
 def signup():
     """User signup endpoint"""
@@ -38,6 +64,12 @@ def signup():
             return jsonify({'error': message}), 400
         
         db = get_db()
+
+        site_settings = get_public_site_settings(db)
+        if site_settings.get('maintenanceMode'):
+            return jsonify({'error': 'Maintenance Break'}), 503
+        if not site_settings.get('allowRegistrations', True):
+            return jsonify({'error': 'New registrations are currently disabled'}), 403
         
         # Check if user exists
         if User.email_exists(db, data['email']):
@@ -98,6 +130,11 @@ def login():
             return jsonify({'error': 'Email and password required'}), 400
         
         db = get_db()
+
+        site_settings = get_public_site_settings(db)
+        if site_settings.get('maintenanceMode'):
+            return jsonify({'error': 'Maintenance Break'}), 503
+
         user = User.get_user_by_email(db, data['email'])
         
         if not user or not verify_password(data['password'], user['password']):

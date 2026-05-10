@@ -1,10 +1,20 @@
 import React, { useState, useEffect } from 'react';
 import { reportAPI } from '../../services/api';
+import { showToast } from '../../utils/toast';
 
 function ReportHistory() {
   const [reports, setReports] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+
+  const getErrorMessage = (err) => {
+    return (
+      err?.response?.data?.message ||
+      err?.response?.data?.error ||
+      err?.message ||
+      'Failed to fetch reports'
+    );
+  };
 
   useEffect(() => {
     fetchReports();
@@ -12,24 +22,25 @@ function ReportHistory() {
 
   const fetchReports = async () => {
     try {
-      // Check token first
       const token = localStorage.getItem('authToken');
       if (!token) {
         setError('Authentication token not found. Please login again.');
         setLoading(false);
         return;
       }
-      
       const response = await reportAPI.getReports();
-      setReports(response.data.reports || []);
+      const reports = Array.isArray(response.data?.reports) ? response.data.reports : [];
+      setReports(reports);
+      if (reports.length === 0) {
+        showToast.info('No reports yet', 'Upload your first report!');
+      }
     } catch (err) {
-      // Handle different types of errors
       if (err.code === 'ERR_NETWORK') {
         setError('Network Error: Cannot connect to the server. Please ensure the backend is running.');
       } else if (err.response?.status === 401) {
         setError('Session expired. Please login again.');
       } else {
-        setError(err.response?.data?.error || 'Failed to fetch reports');
+        setError(getErrorMessage(err));
       }
     } finally {
       setLoading(false);
@@ -40,9 +51,11 @@ function ReportHistory() {
     if (window.confirm('Are you sure you want to delete this report?')) {
       try {
         await reportAPI.deleteReport(reportId);
-        setReports(reports.filter(r => r._id !== reportId));
+        setReports(reports.filter(r => (r._id || r.id) !== reportId));
+        showToast.success('Report deleted', 'The report has been removed.');
       } catch (err) {
-        setError('Failed to delete report');
+        showToast.error('Delete failed', 'Could not delete report. Try again.');
+        setError(getErrorMessage(err));
       }
     }
   };
@@ -92,26 +105,26 @@ function ReportHistory() {
       ) : (
         <div className="space-y-4">
           {reports.map((report) => (
-            <div key={report._id} className="border border-gray-100 rounded-xl p-4 hover:shadow-lg hover:border-sky-200 transition-all bg-gray-50/50">
+            <div key={report._id || report.id} className="border border-gray-100 rounded-xl p-4 hover:shadow-lg hover:border-sky-200 transition-all bg-gray-50/50">
               <div className="flex justify-between items-start">
                 <div>
                   <h3 className="font-bold text-gray-900">{report.test_name}</h3>
                   <p className="text-sm text-gray-500 mt-1">
-                    Uploaded: {new Date(report.upload_date).toLocaleDateString()}
+                    Uploaded: {report.upload_date ? new Date(report.upload_date).toLocaleDateString() : 'N/A'}
                   </p>
                   <p className="text-sm text-gray-500">
-                    Test Date: {new Date(report.test_date).toLocaleDateString()}
+                    Test Date: {report.test_date ? new Date(report.test_date).toLocaleDateString() : 'N/A'}
                   </p>
                 </div>
                 <div className="flex gap-2">
                   <a
-                    href={`/reports/${report._id}`}
+                    href={`/reports/${report._id || report.id}`}
                     className="px-4 py-2 bg-gradient-to-r from-sky-600 to-blue-600 text-white rounded-lg text-sm font-semibold hover:from-sky-700 hover:to-blue-600 transition-all shadow-md"
                   >
                     View
                   </a>
                   <button
-                    onClick={() => handleDelete(report._id)}
+                    onClick={() => handleDelete(report._id || report.id)}
                     className="px-4 py-2 bg-red-500 text-white rounded-lg text-sm font-semibold hover:bg-red-600 transition-all shadow-md"
                   >
                     Delete

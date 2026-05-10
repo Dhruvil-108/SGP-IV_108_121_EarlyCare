@@ -171,7 +171,7 @@ class Report:
     """Report model"""
     
     @staticmethod
-    def create_report(db, user_id, filename, test_name, test_date, extracted_data, disease_type=None):
+    def create_report(db, user_id, filename, test_name, test_date, extracted_data, disease_type=None, file_url=None):
         """Create a new report"""
         print(f"\n{'='*70}")
         print(f"Creating report in database")
@@ -181,6 +181,7 @@ class Report:
         print(f"Test Name: {test_name}")
         print(f"Test Date: {test_date}")
         print(f"Disease Type: {disease_type}")
+        print(f"File URL: {file_url}")
         print(f"Extracted Data Keys: {list(extracted_data.keys())}")
         
         # Extract parameters from report_data
@@ -199,6 +200,7 @@ class Report:
             'parameters': parameters,
             'risk_predictions': risk_predictions,
             'report_data': extracted_data,
+            'file_url': file_url,
             'upload_date': datetime.utcnow(),
             'created_at': datetime.utcnow(),
             'is_processed': True

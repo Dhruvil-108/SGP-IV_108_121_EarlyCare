@@ -478,3 +478,115 @@ class ActivityLog:
             pipeline.insert(0, {'$match': {'activity_type': activity_type}})
         
         return list(db.activity_logs.aggregate(pipeline))
+
+
+class HealthAlert:
+    """
+    HealthAlert Model
+    -----------------
+    Stores health alerts generated when risk predictions exceed thresholds.
+    """
+    @staticmethod
+    def create_alert(db, user_id, disease, risk_score, parameters=None, report_id=None):
+        alert = {
+            'user_id': ObjectId(user_id) if ObjectId.is_valid(str(user_id)) else user_id,
+            'disease': disease,
+            'risk_score': float(risk_score),
+            'parameters': parameters or {},
+            'status': 'active',
+            'created_at': datetime.utcnow(),
+            'updated_at': datetime.utcnow()
+        }
+        if report_id:
+            try:
+                alert['report_id'] = ObjectId(report_id)
+            except Exception:
+                alert['report_id'] = report_id
+
+        res = db.health_alerts.insert_one(alert)
+        return str(res.inserted_id)
+
+    @staticmethod
+    def list_alerts(db, page=1, limit=20, status=None):
+        query = {}
+        if status and status != 'all':
+            query['status'] = status
+        skip = (max(1, int(page)) - 1) * int(limit)
+        cursor = db.health_alerts.find(query).sort('created_at', -1).skip(skip).limit(int(limit))
+        alerts = []
+        for a in cursor:
+            a['_id'] = str(a['_id'])
+            if a.get('user_id') and isinstance(a.get('user_id'), ObjectId):
+                a['user_id'] = str(a['user_id'])
+            if a.get('created_at'):
+                a['created_at'] = a['created_at'].isoformat()
+            if a.get('updated_at'):
+                a['updated_at'] = a['updated_at'].isoformat()
+            alerts.append(a)
+        total = db.health_alerts.count_documents(query)
+        return {'alerts': alerts, 'total': total}
+
+    @staticmethod
+    def update_status(db, alert_id, status):
+        try:
+            oid = ObjectId(alert_id)
+        except Exception:
+            oid = alert_id
+        res = db.health_alerts.update_one({'_id': oid}, {'$set': {'status': status, 'updated_at': datetime.utcnow()}})
+        return res.modified_count
+
+
+class Message:
+    """
+    Message Model
+    -------------
+    Stores messages between users and admins.
+    """
+    @staticmethod
+    def send_message(db, sender_id, receiver_id, message, role='user'):
+        msg = {
+            'sender_id': ObjectId(sender_id) if ObjectId.is_valid(str(sender_id)) else sender_id,
+            'receiver_id': ObjectId(receiver_id) if ObjectId.is_valid(str(receiver_id)) else receiver_id,
+            'message': message,
+            'role': role,
+            'timestamp': datetime.utcnow(),
+            'read': False
+        }
+        res = db.messages.insert_one(msg)
+        return str(res.inserted_id)
+
+    @staticmethod
+    def get_conversation(db, user_a, user_b=None, limit=200):
+        # If user_b is None, return all messages for user_a (both sent and received)
+        query = {'$or': [{'sender_id': user_a}, {'receiver_id': user_a}]}
+        if user_b:
+            query = {'$or': [
+                {'$and': [{'sender_id': user_a}, {'receiver_id': user_b}]},
+                {'$and': [{'sender_id': user_b}, {'receiver_id': user_a}]}]
+            }
+
+        cursor = db.messages.find(query).sort('timestamp', 1).limit(int(limit))
+        msgs = []
+        for m in cursor:
+            m['_id'] = str(m['_id'])
+            if isinstance(m.get('sender_id'), ObjectId):
+                m['sender_id'] = str(m['sender_id'])
+            if isinstance(m.get('receiver_id'), ObjectId):
+                m['receiver_id'] = str(m['receiver_id'])
+            if m.get('timestamp'):
+                m['timestamp'] = m['timestamp'].isoformat()
+            msgs.append(m)
+        return msgs
+
+    @staticmethod
+    def mark_read(db, message_id, user_id=None):
+        try:
+            oid = ObjectId(message_id)
+        except Exception:
+            oid = message_id
+        # Only mark read if the receiver matches (if provided)
+        if user_id:
+            res = db.messages.update_one({'_id': oid, 'receiver_id': user_id}, {'$set': {'read': True}})
+        else:
+            res = db.messages.update_one({'_id': oid}, {'$set': {'read': True}})
+        return res.modified_count

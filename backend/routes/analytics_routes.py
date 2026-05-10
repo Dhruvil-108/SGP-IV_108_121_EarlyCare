@@ -5,9 +5,26 @@ from flask import Blueprint, request, jsonify, current_app
 from pymongo import MongoClient
 from datetime import datetime, timedelta
 from utils.auth_utils import token_required
+from utils.validators import get_risk_level_from_score
 from bson.objectid import ObjectId
 
 analytics_bp = Blueprint('analytics', __name__)
+
+
+def _extract_score_percent(prediction: dict) -> float:
+    """Return normalized score in percent [0, 100] from mixed prediction schemas."""
+    if not isinstance(prediction, dict):
+        return 0.0
+
+    raw = prediction.get('risk_score', prediction.get('score', prediction.get('score_percent', 0)))
+    try:
+        value = float(raw)
+    except (ValueError, TypeError):
+        value = 0.0
+
+    if value <= 1.0:
+        value *= 100.0
+    return max(0.0, min(100.0, value))
 
 def get_db():
     """Get MongoDB connection"""
@@ -33,36 +50,58 @@ def get_dashboard_summary():
         summary = {
             'total_reports': len(reports),
             'overall_risk_level': 'Low',  # Default
-            'last_report_date': None
+            'last_report_date': None,
+            'diseases_analyzed': []
         }
         
-        # Get latest report info
+        # Build latest available prediction per disease from this user's reports
+        latest_predictions_by_disease = {}
+
         if reports:
-            latest_report = reports[0]
-            summary['last_report_date'] = latest_report['upload_date']
-            
-            # Calculate overall risk
-            if 'risk_predictions' in latest_report:
-                risks = latest_report['risk_predictions']
-                high_count = sum(1 for r in risks.values() if r.get('level') == 'High')
-                medium_count = sum(1 for r in risks.values() if r.get('level') == 'Medium')
-                
-                if high_count > 0:
-                    summary['overall_risk_level'] = 'High'
-                elif medium_count > 0:
-                    summary['overall_risk_level'] = 'Medium'
-                else:
-                    summary['overall_risk_level'] = 'Low'
+            summary['last_report_date'] = reports[0]['upload_date']
+
+            # Reports are already sorted by upload_date desc, so first seen disease is latest
+            for report in reports:
+                report_predictions = report.get('risk_predictions', {})
+                if not isinstance(report_predictions, dict):
+                    continue
+                for disease, prediction in report_predictions.items():
+                    if disease not in latest_predictions_by_disease:
+                        latest_predictions_by_disease[disease] = prediction
+
+            # Determine overall risk using score-based levels from latest per-disease predictions
+            derived_levels = [
+                get_risk_level_from_score(_extract_score_percent(prediction))
+                for prediction in latest_predictions_by_disease.values()
+            ]
+
+            if 'Critical' in derived_levels:
+                summary['overall_risk_level'] = 'Critical'
+            elif 'High' in derived_levels:
+                summary['overall_risk_level'] = 'High'
+            elif 'Moderate' in derived_levels:
+                summary['overall_risk_level'] = 'Moderate'
+            else:
+                summary['overall_risk_level'] = 'Low'
+
+            ranked = sorted(
+                latest_predictions_by_disease.items(),
+                key=lambda item: _extract_score_percent(item[1]),
+                reverse=True
+            )
+            summary['diseases_analyzed'] = [disease for disease, _ in ranked]
         
         # Prepare risk breakdown
         risks = {}
-        if reports and 'risk_predictions' in reports[-1]:  # Latest report
-            latest_predictions = reports[-1]['risk_predictions']
-            for disease, prediction in latest_predictions.items():
-                risks[disease] = {
-                    'level': prediction.get('level', 'Unknown'),
-                    'score': prediction.get('score', 0)
-                }
+        for disease, prediction in latest_predictions_by_disease.items():
+            score = _extract_score_percent(prediction)
+            risk_level = get_risk_level_from_score(score)
+            risks[disease] = {
+                'level': risk_level,
+                'risk_level': risk_level,
+                'score': score,
+                'risk_score': score
+            }
         
         return jsonify({
             'message': 'Summary retrieved',

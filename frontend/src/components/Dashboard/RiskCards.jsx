@@ -1,6 +1,29 @@
 import React, { useState, useEffect } from 'react';
 import { analyticsAPI } from '../../services/api';
 
+const toPercent = (raw) => {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return 0;
+  return Math.max(0, Math.min(100, n <= 1 ? n * 100 : n));
+};
+
+const normalizeDiseaseKey = (value) => String(value || '')
+  .toLowerCase()
+  .replace(/[_\s-]/g, '')
+  .replace(/[^a-z]/g, '');
+
+const getRiskLevelFromScore = (score) => {
+  const value = Number(score);
+  if (!Number.isFinite(value)) return 'Unknown Risk';
+  const normalized = value <= 1 ? value * 100 : value;
+  if (normalized >= 0 && normalized < 30) return 'Low Risk';
+  if (normalized >= 30 && normalized < 50) return 'Mild Risk';
+  if (normalized >= 50 && normalized < 70) return 'Moderate Risk';
+  if (normalized >= 70 && normalized < 85) return 'High Risk';
+  if (normalized >= 85 && normalized <= 100) return 'Critical Risk';
+  return 'Unknown Risk';
+};
+
 function RiskCards() {
   const [riskData, setRiskData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -40,8 +63,10 @@ function RiskCards() {
     switch (level?.toLowerCase()) {
       case 'low':
         return 'bg-gradient-to-br from-sky-50 to-sky-100 border-sky-200';
+      case 'moderate':
       case 'medium':
         return 'bg-gradient-to-br from-amber-50 to-amber-100 border-amber-200';
+      case 'critical':
       case 'high':
         return 'bg-gradient-to-br from-red-50 to-red-100 border-red-200';
       default:
@@ -53,8 +78,10 @@ function RiskCards() {
     switch (level?.toLowerCase()) {
       case 'low':
         return 'text-sky-700';
+      case 'moderate':
       case 'medium':
         return 'text-amber-700';
+      case 'critical':
       case 'high':
         return 'text-red-700';
       default:
@@ -66,8 +93,10 @@ function RiskCards() {
     switch (level?.toLowerCase()) {
       case 'low':
         return 'bg-sky-500';
+      case 'moderate':
       case 'medium':
         return 'bg-amber-500';
+      case 'critical':
       case 'high':
         return 'bg-red-500';
       default:
@@ -106,38 +135,63 @@ function RiskCards() {
     }
   };
 
-  const diseases = ['Diabetes', 'Heart Disease', 'Hypertension', 'Cholesterol'];
+  const keyToDisplay = (key) => String(key || '')
+    .replace(/_/g, ' ')
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+
+  // Prefer backend-provided ordering (summary.diseases_analyzed) when available
+  const diseaseKeys = (riskData?.summary?.diseases_analyzed && riskData.summary.diseases_analyzed.length > 0)
+    ? riskData.summary.diseases_analyzed
+    : Object.keys(riskData?.risks || {});
 
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-      {diseases.map((disease) => {
-        const diseaseData = riskData?.risks?.[disease.toLowerCase()] || {};
-        const riskLevel = diseaseData.level || 'Unknown';
-        const riskScore = diseaseData.score || 0;
+      {diseaseKeys.map((diseaseKey) => {
+        // diseaseKey is the backend key (e.g. 'diabetes', 'heart_disease')
+        const diseaseData = (riskData?.risks || {})[diseaseKey] || {};
+        const hasPrediction = Object.keys(diseaseData).length > 0;
+        const disease = keyToDisplay(diseaseKey);
+
+        // Determine if a valid numeric score exists
+        const rawScore = diseaseData.score ?? diseaseData.risk_score ?? diseaseData.score_percent;
+        const hasNumericScore = rawScore !== undefined && rawScore !== null && rawScore !== '' && Number.isFinite(Number(rawScore));
+        const riskPercent = hasNumericScore ? toPercent(rawScore) : null;
+
+        // Derive display level only when score exists
+        const derivedRiskLevel = riskPercent !== null ? getRiskLevelFromScore(riskPercent) : (diseaseData.level || 'No Data');
+        const riskLevel = riskPercent !== null ? derivedRiskLevel : 'No Data';
+        console.log('Risk Score:', riskPercent);
+        console.log('Risk Level:', riskLevel);
 
         return (
           <div
             key={disease}
-            className={`border rounded-2xl p-5 ${getRiskColor(riskLevel)} hover:shadow-lg transition-all`}
+            className={`border rounded-2xl p-5 ${riskPercent !== null ? getRiskColor(riskLevel) : 'bg-white border-gray-100'} hover:shadow-lg transition-all`}
           >
             <div className="flex items-center gap-3 mb-4">
-              <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${getRiskTextColor(riskLevel)} bg-white/60`}>
+              <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${riskPercent !== null ? getRiskTextColor(riskLevel) : 'text-gray-400'} bg-white/60`}>
                 {getIcon(disease)}
               </div>
               <h3 className="font-bold text-gray-900">{disease}</h3>
             </div>
             <div className="mb-3">
               <p className="text-sm text-gray-500">Risk Level</p>
-              <p className={`text-xl font-bold ${getRiskTextColor(riskLevel)}`}>{riskLevel}</p>
+              <p className={`text-xl font-bold ${riskPercent !== null ? getRiskTextColor(riskLevel) : 'text-gray-500'}`}>
+                {riskPercent !== null ? riskLevel : 'No Data'}
+              </p>
             </div>
             <div className="w-full bg-white/60 rounded-full h-2.5 mb-2">
               <div
-                className={`h-2.5 rounded-full ${getProgressColor(riskLevel)}`}
-                style={{ width: `${riskScore * 100}%` }}
+                className={`h-2.5 rounded-full ${riskPercent !== null ? getProgressColor(riskLevel) : 'bg-gray-200'}`}
+                style={{ width: `${riskPercent !== null ? riskPercent : 0}%` }}
               ></div>
             </div>
             <p className="text-xs text-gray-500">
-              Score: <span className="font-semibold">{(riskScore * 100).toFixed(1)}%</span>
+              {riskPercent !== null ? (
+                <>Score: <span className="font-semibold">{riskPercent.toFixed(1)}%</span></>
+              ) : (
+                <>Score: <span className="font-semibold">—</span></>
+              )}
             </p>
           </div>
         );

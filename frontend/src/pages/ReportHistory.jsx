@@ -8,6 +8,12 @@ const ReportHistory = () => {
   const [error, setError] = useState(null);
   const [expandedReport, setExpandedReport] = useState(null);
 
+  const toPercent = (raw) => {
+    const value = Number(raw);
+    if (!Number.isFinite(value)) return 0;
+    return Math.max(0, Math.min(100, value <= 1 ? value * 100 : value));
+  };
+
   useEffect(() => {
     fetchReports();
   }, []);
@@ -184,7 +190,6 @@ const ReportHistory = () => {
                         {report.test_date || 'N/A'}
                       </p>
                     </div>
-
                     {riskPredictions && (
                       <>
                         <div>
@@ -299,12 +304,12 @@ const ReportHistory = () => {
                                             : 'bg-red-500'
                                         }`}
                                         style={{
-                                          width: `${(data?.score || 0) * 100}%`,
+                                          width: `${toPercent(data?.score || data?.risk_score || data?.score_percent || 0)}%`,
                                         }}
                                       ></div>
                                     </div>
                                     <span className={`text-sm font-bold px-2 py-1 rounded-lg ${getRiskLevelColor(data?.level)}`}>
-                                      {((data?.score || 0) * 100).toFixed(1)}%
+                                      {toPercent(data?.score || data?.risk_score || data?.score_percent || 0).toFixed(2)}%
                                     </span>
                                   </div>
                                 </div>

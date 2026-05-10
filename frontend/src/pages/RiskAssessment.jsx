@@ -1,108 +1,102 @@
 import React from 'react';
-import DiseaseCard from '../components/RiskAssessment/DiseaseCard';
+import { Link, useNavigate } from 'react-router-dom';
+import { motion } from 'framer-motion';
+import { Shield, Stethoscope, Heart, Droplets, FlaskConical, ArrowRight, ChevronRight, Upload, Brain, TrendingUp } from 'lucide-react';
 
-const RiskAssessment = () => {
+const DiseaseCard = ({ disease, icon: Icon, description, color, delay }) => {
+  const navigate = useNavigate();
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 20 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ delay, duration: 0.4 }}
+      onClick={() => navigate('/upload-report', { state: { selectedDisease: disease } })}
+      className="glass-card-hover p-6 cursor-pointer group"
+    >
+      <div className={`w-14 h-14 rounded-2xl bg-gradient-to-br ${color} flex items-center justify-center shadow-lg mb-5 group-hover:shadow-xl transition-shadow`}>
+        <Icon className="w-7 h-7 text-white" />
+      </div>
+      <h3 className="text-lg font-display font-bold text-slate-900 dark:text-white mb-2">{disease}</h3>
+      <p className="text-sm text-slate-500 dark:text-slate-400 leading-relaxed mb-4">{description}</p>
+      <span className="text-sm font-semibold text-blue-600 dark:text-blue-400 flex items-center gap-1 group-hover:gap-2 transition-all">
+        Start Assessment <ArrowRight className="w-4 h-4" />
+      </span>
+    </motion.div>
+  );
+};
+
+function RiskAssessment() {
   const diseases = [
-    {
-      name: 'Diabetes',
-      icon: '🩺',
-      description: 'Assess your risk for Type 2 Diabetes based on glucose and HbA1c levels',
-      color: 'sky',
-    },
-    {
-      name: 'Heart Disease',
-      icon: '❤️',
-      description: 'Evaluate cardiovascular risk using cholesterol and blood pressure data',
-      color: 'teal',
-    },
-    {
-      name: 'Hypertension',
-      icon: '🩸',
-      description: 'Check your blood pressure risk and hypertension indicators',
-      color: 'cyan',
-    },
-    {
-      name: 'Cholesterol',
-      icon: '⚗️',
-      description: 'Analyze cholesterol levels and lipid profile for health risks',
-      color: 'sky',
-    },
+    { disease: 'Diabetes', icon: Stethoscope, description: 'Assess your risk for Type 2 Diabetes based on glucose, HbA1c, and insulin levels.', color: 'from-sky-500 to-cyan-500' },
+    { disease: 'Heart Disease', icon: Heart, description: 'Evaluate cardiovascular risk using cholesterol, blood pressure, and lipid data.', color: 'from-red-500 to-rose-500' },
+    { disease: 'Hypertension', icon: Droplets, description: 'Check your blood pressure risk factors and hypertension indicators.', color: 'from-violet-500 to-purple-500' },
+    { disease: 'Cholesterol', icon: FlaskConical, description: 'Analyze cholesterol levels and lipid profile for dyslipidemia risk.', color: 'from-amber-500 to-orange-500' },
+  ];
+
+  const steps = [
+    { num: 1, icon: ChevronRight, label: 'Select a disease', desc: 'Choose the condition you want to assess' },
+    { num: 2, icon: Upload, label: 'Upload your report', desc: 'Drop your medical PDF for NLP extraction' },
+    { num: 3, icon: Brain, label: 'AI analysis', desc: 'ML models predict your risk score' },
+    { num: 4, icon: Shield, label: 'Get insights', desc: 'Preventive recommendations tailored to you' },
+    { num: 5, icon: TrendingUp, label: 'Track progress', desc: 'Monitor health trends over time' },
   ];
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-gray-50 to-sky-50/30 p-8">
-      <div className="max-w-7xl mx-auto">
+    <div className="min-h-screen bg-surface-light dark:bg-surface-dark">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
         {/* Header */}
-        <div className="mb-12">
-          <div className="flex items-center gap-3 mb-4">
-            <div className="w-14 h-14 bg-gradient-to-br from-sky-500 to-blue-600 rounded-2xl flex items-center justify-center shadow-lg">
-              <svg className="w-8 h-8 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
-              </svg>
+        <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} className="mb-10">
+          <div className="flex items-center gap-3 mb-3">
+            <div className="w-12 h-12 rounded-2xl bg-brand-gradient flex items-center justify-center shadow-lg shadow-blue-500/20">
+              <Shield className="w-6 h-6 text-white" />
             </div>
             <div>
-              <h1 className="text-4xl font-bold text-gray-900">Risk Assessment</h1>
-              <p className="text-gray-500">AI-powered health risk analysis</p>
+              <h1 className="text-3xl font-display font-extrabold text-slate-900 dark:text-white">Risk Assessment</h1>
+              <p className="text-slate-500 dark:text-slate-400 text-sm">AI-powered health risk analysis</p>
             </div>
           </div>
-          <p className="text-gray-600 text-lg max-w-2xl">
+          <p className="text-slate-600 dark:text-slate-400 text-lg max-w-2xl mt-3">
             Select a disease category to upload your medical report and get a personalized risk assessment powered by machine learning.
           </p>
-        </div>
+        </motion.div>
 
-        {/* Disease Cards Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-12">
-          {diseases.map((disease, index) => (
-            <DiseaseCard
-              key={index}
-              disease={disease.name}
-              icon={disease.icon}
-              description={disease.description}
-              color={disease.color}
-            />
+        {/* Disease Cards */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 mb-14">
+          {diseases.map((d, i) => (
+            <DiseaseCard key={i} {...d} delay={0.1 + i * 0.08} />
           ))}
         </div>
 
-        {/* How it Works Section */}
-        <div className="bg-gradient-to-r from-sky-500 to-blue-600 p-8 rounded-2xl shadow-xl relative overflow-hidden">
-          <div className="absolute inset-0 bg-[url('data:image/svg+xml,%3Csvg%20width%3D%2260%22%20height%3D%2260%22%20viewBox%3D%220%200%2060%2060%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%3Cg%20fill%3D%22none%22%20fill-rule%3D%22evenodd%22%3E%3Cg%20fill%3D%22%23ffffff%22%20fill-opacity%3D%220.1%22%3E%3Cpath%20d%3D%22M36%2034v-4h-2v4h-4v2h4v4h2v-4h4v-2h-4zm0-30V0h-2v4h-4v2h4v4h2V6h4V4h-4zM6%2034v-4H4v4H0v2h4v4h2v-4h4v-2H6zM6%204V0H4v4H0v2h4v4h2V6h4V4H6z%22%2F%3E%3C%2Fg%3E%3C%2Fg%3E%3C%2Fsvg%3E')] opacity-30"></div>
-          
-          <div className="relative">
-            <div className="flex items-center gap-3 mb-6">
-              <div className="w-10 h-10 bg-white/20 rounded-xl flex items-center justify-center">
-                <svg className="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                </svg>
-              </div>
-              <h3 className="text-2xl font-bold text-white">How it works</h3>
-            </div>
-            
-            <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
-              {[
-                { step: 1, text: 'Select a disease card', icon: 'M15 15l-2 5L9 9l11 4-5 2zm0 0l5 5M7.188 2.239l.777 2.897M5.136 7.965l-2.898-.777M13.95 4.05l-2.122 2.122m-5.657 5.656l-2.12 2.122' },
-                { step: 2, text: 'Upload your report', icon: 'M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12' },
-                { step: 3, text: 'Auto-extract data', icon: 'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2' },
-                { step: 4, text: 'Get AI analysis', icon: 'M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z' },
-                { step: 5, text: 'Track progress', icon: 'M7 12l3-3 3 3 4-4M8 21l4-4 4 4M3 4h18M4 4h16v12a1 1 0 01-1 1H5a1 1 0 01-1-1V4z' },
-              ].map((item, i) => (
-                <div key={i} className="bg-white/10 backdrop-blur-sm rounded-xl p-4 text-center">
-                  <div className="w-10 h-10 bg-white/20 rounded-full flex items-center justify-center mx-auto mb-3">
-                    <span className="text-white font-bold">{item.step}</span>
+        {/* How It Works */}
+        <motion.div
+          initial={{ opacity: 0, y: 20 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true }}
+          className="glass-card p-8 bg-brand-gradient text-white relative overflow-hidden"
+        >
+          <div className="bg-blob w-[300px] h-[300px] bg-white/10 -top-16 -right-16" />
+          <div className="relative z-10">
+            <h3 className="text-xl font-display font-bold !text-white mb-6 flex items-center gap-2">
+              <Brain className="w-5 h-5" />
+              How it works
+            </h3>
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
+              {steps.map((step, i) => (
+                <div key={i} className="bg-white/10 backdrop-blur-sm rounded-xl p-4 text-center border border-white/10 hover:bg-white/20 transition">
+                  <div className="w-10 h-10 rounded-full bg-white/20 flex items-center justify-center mx-auto mb-3">
+                    <span className="text-white font-bold text-sm">{step.num}</span>
                   </div>
-                  <svg className="w-6 h-6 text-white/80 mx-auto mb-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d={item.icon} />
-                  </svg>
-                  <p className="text-white/90 text-sm font-medium">{item.text}</p>
+                  <step.icon className="w-5 h-5 text-white/80 mx-auto mb-2" />
+                  <p className="text-white/90 text-sm font-semibold mb-1">{step.label}</p>
+                  <p className="text-white/60 text-[11px] leading-tight">{step.desc}</p>
                 </div>
               ))}
             </div>
           </div>
-        </div>
+        </motion.div>
       </div>
     </div>
   );
-};
+}
 
 export default RiskAssessment;
-
-

@@ -21,6 +21,7 @@ import {
   ExclamationTriangleIcon
 } from '@heroicons/react/24/outline';
 import { notificationsAPI } from '../services/api';
+import { showToast } from '../utils/toast';
 
 const NotificationsPage = () => {
   const [notifications, setNotifications] = useState([]);
@@ -66,8 +67,9 @@ const NotificationsPage = () => {
       setNotifications(prev =>
         prev.map(n => n.id === notificationId ? { ...n, read: true } : n)
       );
+      showToast.success('Marked as read', 'Notification marked as read.');
     } catch (err) {
-      console.error('Failed to mark as read:', err);
+      showToast.error('Action failed', 'Could not mark notification as read.');
     }
   };
 
@@ -75,8 +77,9 @@ const NotificationsPage = () => {
     try {
       await notificationsAPI.deleteNotification(notificationId);
       setNotifications(prev => prev.filter(n => n.id !== notificationId));
+      showToast.success('Notification deleted', 'It has been removed.');
     } catch (err) {
-      console.error('Failed to delete notification:', err);
+      showToast.error('Action failed', 'Could not delete notification.');
     }
   };
 
@@ -84,8 +87,9 @@ const NotificationsPage = () => {
     try {
       await notificationsAPI.markAllAsRead();
       setNotifications(prev => prev.map(n => ({ ...n, read: true })));
+      showToast.success('All cleared', 'All notifications marked as read.');
     } catch (err) {
-      console.error('Failed to mark all as read:', err);
+      showToast.error('Action failed', 'Could not clear all notifications.');
     }
   };
 

@@ -1,6 +1,212 @@
 import React, { useState, useEffect } from 'react';
-import axios from 'axios';
-import api from '../services/api';
+import { reportAPI } from '../services/api';
+import { showToast } from '../utils/toast';
+
+const normalizeDiseaseKey = (value) => String(value || '')
+  .toLowerCase()
+  .replace(/[_\s-]/g, '');
+
+const normalizeParamKey = (value) => String(value || '')
+  .toLowerCase()
+  .replace(/[_\s-]/g, '');
+
+const parseNumericValue = (raw) => {
+  if (raw === null || raw === undefined || raw === '') return null;
+  if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
+  const cleaned = String(raw).replace(/[^0-9.+-]/g, '');
+  const n = Number(cleaned);
+  return Number.isFinite(n) ? n : null;
+};
+
+const getReportDate = (report) => {
+  const raw = report?.created_at || report?.upload_date || report?.test_date;
+  const parsed = new Date(raw);
+  return Number.isNaN(parsed.getTime()) ? new Date(0) : parsed;
+};
+
+const getRiskPredictions = (report) => report?.risk_predictions || report?.report_data?.risk_predictions || {};
+const getParameters = (report) => report?.parameters || report?.report_data?.parameters || {};
+
+const DISEASE_PARAMETER_MAP = {
+  diabetes: [
+    { label: 'Glucose', keys: ['glucose', 'fastingbloodglucose', 'fastingglucose', 'bloodglucose'] },
+    { label: 'HbA1c', keys: ['hba1c', 'hb1ac'] },
+  ],
+  heartdisease: [
+    { label: 'Heart Rate', keys: ['heartrate', 'pulse', 'pulse_rate'] },
+    { label: 'Troponin', keys: ['troponin'] },
+    { label: 'ECG', keys: ['ecg'] },
+  ],
+  hypertension: [
+    { label: 'Systolic', keys: ['systolic', 'bloodpressuresystolic', 'sbp'] },
+    { label: 'Diastolic', keys: ['diastolic', 'bloodpressurediastolic', 'dbp'] },
+  ],
+  cholesterol: [
+    { label: 'LDL', keys: ['ldl'] },
+    { label: 'HDL', keys: ['hdl'] },
+    { label: 'Triglycerides', keys: ['triglycerides', 'triglyceride'] },
+    { label: 'Cholesterol', keys: ['cholesterol', 'totalcholesterol'] },
+  ],
+};
+
+const DISEASE_RISK_KEY_MAP = {
+  diabetes: 'diabetes',
+  heartdisease: 'heart_disease',
+  hypertension: 'hypertension',
+  cholesterol: 'cholesterol',
+};
+
+const reportMatchesDisease = (report, selectedDisease) => {
+  const selectedKey = normalizeDiseaseKey(selectedDisease);
+  const diseaseType = normalizeDiseaseKey(report?.disease_type || report?.disease || '');
+  if (diseaseType && diseaseType.includes(selectedKey)) return true;
+
+  const predictions = getRiskPredictions(report);
+  return Object.keys(predictions).some((k) => normalizeDiseaseKey(k) === selectedKey);
+};
+
+const buildNormalizedParamMap = (report) => {
+  const params = getParameters(report);
+  const normalized = {};
+
+  Object.entries(params || {}).forEach(([rawKey, rawVal]) => {
+    const key = normalizeParamKey(rawKey);
+    if (!key) return;
+
+    const value = rawVal && typeof rawVal === 'object' ? parseNumericValue(rawVal.value) : parseNumericValue(rawVal);
+    const unit = rawVal && typeof rawVal === 'object' ? (rawVal.unit || '') : '';
+
+    normalized[key] = { value, unit, rawKey };
+  });
+
+  return normalized;
+};
+
+const getDiseaseRiskScore = (report, selectedDisease) => {
+  const selectedKey = normalizeDiseaseKey(selectedDisease);
+  const predictionKey = DISEASE_RISK_KEY_MAP[selectedKey] || selectedDisease.toLowerCase();
+  const predictions = getRiskPredictions(report);
+  const prediction = predictions[predictionKey] || {};
+
+  const raw = prediction.risk_score ?? prediction.score ?? prediction.score_percent;
+  const score = parseNumericValue(raw);
+  if (score === null) return 0;
+  return score <= 1 ? score * 100 : score;
+};
+
+const buildComparisonFromReports = (latestReport, previousReport, selectedDisease) => {
+  const selectedKey = normalizeDiseaseKey(selectedDisease);
+  const parameterDefs = DISEASE_PARAMETER_MAP[selectedKey] || [];
+
+  const latestParams = buildNormalizedParamMap(latestReport);
+  const previousParams = buildNormalizedParamMap(previousReport);
+
+  const parameter_changes = {};
+  parameterDefs.forEach(({ label, keys }) => {
+    const normalizedKeys = keys.map((k) => normalizeParamKey(k));
+    const latestEntry = normalizedKeys.map((k) => latestParams[k]).find(Boolean) || null;
+    const previousEntry = normalizedKeys.map((k) => previousParams[k]).find(Boolean) || null;
+
+    const current = latestEntry?.value ?? null;
+    const previous = previousEntry?.value ?? null;
+
+    if (current === null && previous === null) return;
+
+    const change = current !== null && previous !== null ? current - previous : null;
+    const indicator = change === null ? '→' : change > 0 ? '↑' : change < 0 ? '↓' : '→';
+
+    parameter_changes[label] = {
+      current,
+      previous,
+      change,
+      indicator,
+      unit: latestEntry?.unit || previousEntry?.unit || '',
+    };
+  });
+
+  const latestScore = getDiseaseRiskScore(latestReport, selectedDisease);
+  const previousScore = getDiseaseRiskScore(previousReport, selectedDisease);
+  const risk_change = latestScore - previousScore;
+
+  let overall_trend = 'Stable';
+  if (risk_change > 0.5) overall_trend = 'Deteriorating';
+  else if (risk_change < -0.5) overall_trend = 'Improving';
+
+  const latestDate = getReportDate(latestReport);
+  const previousDate = getReportDate(previousReport);
+  const days_between = Math.abs((latestDate - previousDate) / (1000 * 60 * 60 * 24));
+
+  const recommendations = overall_trend === 'Deteriorating'
+    ? [
+      'Consider consulting with your doctor for further review.',
+      'Track this condition more frequently in upcoming reports.',
+    ]
+    : overall_trend === 'Improving'
+      ? [
+        'Great progress. Continue your current care routine.',
+        'Maintain regular follow-up testing.',
+      ]
+      : [
+        'Your trend is stable. Continue monitoring regularly.',
+        'Keep lifestyle and medication adherence consistent.',
+      ];
+
+  return {
+    mode: 'comparison',
+    overall_trend,
+    risk_change,
+    days_between,
+    parameter_changes,
+    recommendations,
+    latest_report_date: latestDate.toISOString(),
+    previous_report_date: previousDate.toISOString(),
+  };
+};
+
+const buildSingleReportView = (report, selectedDisease) => {
+  const selectedKey = normalizeDiseaseKey(selectedDisease);
+  const parameterDefs = DISEASE_PARAMETER_MAP[selectedKey] || [];
+  const params = buildNormalizedParamMap(report);
+
+  const parameter_changes = {};
+  parameterDefs.forEach(({ label, keys }) => {
+    const normalizedKeys = keys.map((k) => normalizeParamKey(k));
+    const entry = normalizedKeys.map((k) => params[k]).find(Boolean) || null;
+    if (!entry || entry.value === null) return;
+
+    parameter_changes[label] = {
+      current: entry.value,
+      previous: null,
+      change: null,
+      indicator: '→',
+      unit: entry.unit || '',
+    };
+  });
+
+  return {
+    mode: 'single_report',
+    message: 'Only one report available. Comparison requires at least two reports.',
+    overall_trend: 'Stable',
+    risk_change: 0,
+    days_between: 0,
+    parameter_changes,
+    recommendations: ['Upload one more report for this disease to enable comparison.'],
+    latest_report_date: getReportDate(report).toISOString(),
+    previous_report_date: null,
+  };
+};
+
+const buildNoReportsView = () => ({
+  mode: 'no_reports',
+  message: 'No reports available for this disease',
+  overall_trend: 'Stable',
+  risk_change: 0,
+  days_between: 0,
+  parameter_changes: {},
+  recommendations: ['Upload a report for this disease to start comparison.'],
+  latest_report_date: null,
+  previous_report_date: null,
+});
 
 const ComparisonCard = ({ disease, icon, onCompare }) => {
   const [isLoading, setIsLoading] = useState(false);
@@ -8,18 +214,11 @@ const ComparisonCard = ({ disease, icon, onCompare }) => {
   const handleCompare = async () => {
     setIsLoading(true);
     try {
-      const response = await api.get(
-        `/reports/comparison/${disease.toLowerCase().replace(/ /g, '_')}`
-      );
-
-      if (response.status === 200) {
-        onCompare(response.data, disease);
-      }
+      await onCompare(disease);
     } catch (error) {
-      console.error('Error fetching comparison data:', error);
-      const errorMsg = error.response?.data?.error || 
-        'Unable to fetch comparison data. Make sure you have at least 2 reports for this disease.';
-      alert(errorMsg);
+      const errorMsg = error.response?.data?.error ||
+        'Unable to fetch comparison data.';
+      showToast.error('Comparison failed', errorMsg);
     } finally {
       setIsLoading(false);
     }
@@ -113,20 +312,32 @@ const ComparisonResults = ({ data, disease, onBack }) => {
             <div className="bg-gradient-to-br from-blue-50 to-blue-100 rounded-2xl p-6 border border-blue-200">
               <h3 className="text-lg font-semibold text-gray-800 mb-2">Risk Change</h3>
               <p className="text-2xl font-bold text-gray-800">
-                {data.risk_change > 0 ? '↑' : '↓'} {Math.abs(data.risk_change).toFixed(1)}%
+                {data.risk_change > 0 ? '↑' : data.risk_change < 0 ? '↓' : '→'} {Math.abs(data.risk_change).toFixed(1)}%
               </p>
               <p className="text-sm text-gray-600 mt-2">
-                {data.risk_change > 0 ? 'Risk increased' : 'Risk decreased'}
+                {data.risk_change > 0 ? 'Risk increased' : data.risk_change < 0 ? 'Risk decreased' : 'Risk stable'}
               </p>
             </div>
 
             {/* Days Between Tests */}
             <div className="bg-gradient-to-br from-cyan-50 to-cyan-100 rounded-2xl p-6 border border-cyan-200">
               <h3 className="text-lg font-semibold text-gray-800 mb-2">Time Period</h3>
-              <p className="text-2xl font-bold text-gray-800">{data.days_between} days</p>
+              <p className="text-2xl font-bold text-gray-800">{Math.round(data.days_between || 0)} days</p>
               <p className="text-sm text-gray-600 mt-2">Between test comparisons</p>
             </div>
           </div>
+
+          {data.mode === 'no_reports' && (
+            <div className="mb-8 bg-amber-50 border border-amber-200 p-4 rounded-xl text-amber-800 font-medium">
+              No reports available for this disease
+            </div>
+          )}
+
+          {data.mode === 'single_report' && (
+            <div className="mb-8 bg-sky-50 border border-sky-200 p-4 rounded-xl text-sky-800 font-medium">
+              Only one report available. Comparison requires at least two reports.
+            </div>
+          )}
 
           {/* Parameter Changes */}
           <div className="mb-8">
@@ -144,14 +355,16 @@ const ComparisonResults = ({ data, disease, onBack }) => {
                       {param.replace('_', ' ')}
                     </p>
                     <p className="text-lg text-gray-900 font-medium">
-                      {change.previous} → {change.current}
+                      {change.previous ?? '—'} → {change.current ?? '—'}
                     </p>
                     <p
                       className={`text-sm font-semibold mt-1 ${
-                        change.change >= 0 ? 'text-red-600' : 'text-sky-600'
+                        change.change === null ? 'text-gray-600' : change.change >= 0 ? 'text-red-600' : 'text-sky-600'
                       }`}
                     >
-                      {change.change >= 0 ? '+' : ''}{change.change.toFixed(2)} {change.unit}
+                      {change.change === null
+                        ? `${change.indicator} Stable`
+                        : `${change.indicator} ${change.change >= 0 ? '+' : ''}${change.change.toFixed(2)} ${change.unit || ''}`}
                     </p>
                   </div>
                 ))}
@@ -187,6 +400,21 @@ const ComparisonResults = ({ data, disease, onBack }) => {
 const Comparison = () => {
   const [comparisonData, setComparisonData] = useState(null);
   const [selectedDisease, setSelectedDisease] = useState(null);
+  const [allReports, setAllReports] = useState([]);
+
+  useEffect(() => {
+    const fetchReports = async () => {
+      try {
+        const response = await reportAPI.getReports();
+        const reports = response?.data?.reports || [];
+        setAllReports(Array.isArray(reports) ? reports : []);
+      } catch (error) {
+        showToast.error('Failed to load reports', error.response?.data?.error || 'Unable to fetch your reports');
+      }
+    };
+
+    fetchReports();
+  }, []);
 
   const diseases = [
     { name: 'Diabetes', icon: '🩺' },
@@ -195,9 +423,35 @@ const Comparison = () => {
     { name: 'Cholesterol', icon: '⚗️' },
   ];
 
-  const handleCompare = (data, disease) => {
-    setComparisonData(data);
+  const handleCompare = async (disease) => {
+    const diseaseReports = [...allReports]
+      .filter((report) => reportMatchesDisease(report, disease))
+      .sort((a, b) => getReportDate(b) - getReportDate(a));
+
+    const latestReport = diseaseReports[0] || null;
+    const previousReport = diseaseReports[1] || null;
+
+    console.log('Selected Disease:', disease);
+    console.log('Filtered Reports:', diseaseReports);
+    console.log('Latest:', latestReport);
+    console.log('Previous:', previousReport);
+
     setSelectedDisease(disease);
+
+    if (diseaseReports.length === 0) {
+      setComparisonData(buildNoReportsView());
+      showToast.info('No reports found', 'No reports available for this disease');
+      return;
+    }
+
+    if (diseaseReports.length === 1) {
+      setComparisonData(buildSingleReportView(latestReport, disease));
+      showToast.warning('Only one report', 'Comparison requires at least two reports');
+      return;
+    }
+
+    setComparisonData(buildComparisonFromReports(latestReport, previousReport, disease));
+    showToast.info('Comparing reports', 'Comparing your last two reports for this disease');
   };
 
   return (

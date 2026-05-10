@@ -32,8 +32,11 @@ import os
 import json
 import csv
 import io
+import glob
 
 from utils.admin_utils import admin_required, log_admin_action, mask_sensitive_data, get_user_status_display
+from utils.validators import get_risk_level_from_score
+from utils.auth_utils import validate_email, validate_password, hash_password
 from models.admin_model import AdminLog, SystemMetrics, PredictionLog, ExtractionLog, ActivityLog
 
 # Create Blueprint for admin routes
@@ -78,23 +81,39 @@ def get_dashboard():
         # Get recent activities for the activity feed
         recent_activities = ActivityLog.get_recent_activities(db, limit=10)
         
-        # Get user growth data (last 30 days)
+        # Get user growth data (last 30 days), with fallbacks for older records
         thirty_days_ago = datetime.utcnow() - timedelta(days=30)
         user_growth_pipeline = [
-            {'$match': {'created_at': {'$gte': thirty_days_ago}}},
+            {'$addFields': {
+                'activity_date': {
+                    '$ifNull': [
+                        '$created_at',
+                        {'$ifNull': ['$updated_at', {'$toDate': '$_id'}]}
+                    ]
+                }
+            }},
+            {'$match': {'activity_date': {'$gte': thirty_days_ago}}},
             {'$group': {
-                '_id': {'$dateToString': {'format': '%Y-%m-%d', 'date': '$created_at'}},
+                '_id': {'$dateToString': {'format': '%Y-%m-%d', 'date': '$activity_date'}},
                 'count': {'$sum': 1}
             }},
             {'$sort': {'_id': 1}}
         ]
         user_growth = list(db.users.aggregate(user_growth_pipeline))
         
-        # Get upload trend (last 30 days)
+        # Get upload trend (last 30 days), with fallbacks for older records
         upload_trend_pipeline = [
-            {'$match': {'created_at': {'$gte': thirty_days_ago}}},
+            {'$addFields': {
+                'activity_date': {
+                    '$ifNull': [
+                        '$created_at',
+                        {'$ifNull': ['$upload_date', {'$toDate': '$_id'}]}
+                    ]
+                }
+            }},
+            {'$match': {'activity_date': {'$gte': thirty_days_ago}}},
             {'$group': {
-                '_id': {'$dateToString': {'format': '%Y-%m-%d', 'date': '$created_at'}},
+                '_id': {'$dateToString': {'format': '%Y-%m-%d', 'date': '$activity_date'}},
                 'count': {'$sum': 1}
             }},
             {'$sort': {'_id': 1}}
@@ -102,11 +121,16 @@ def get_dashboard():
         upload_trend = list(db.reports.aggregate(upload_trend_pipeline))
         
         # Calculate risk level distribution
-        risk_distribution = {'high': 0, 'medium': 0, 'low': 0}
+        risk_distribution = {'Low': 0, 'Mild': 0, 'Moderate': 0, 'High': 0, 'Critical': 0}
         reports_with_risks = db.reports.find({'risk_predictions': {'$exists': True, '$ne': {}}})
         for report in reports_with_risks:
             for disease, prediction in report.get('risk_predictions', {}).items():
-                risk_level = prediction.get('risk_level', '').lower()
+                risk_level = prediction.get('risk_level', 'Low')
+                # Ensure risk_level is properly mapped from score if needed
+                if risk_level not in risk_distribution:
+                    # Try to map from score if level is missing/invalid
+                    risk_score = prediction.get('risk_score', 0)
+                    risk_level = get_risk_level_from_score(risk_score)
                 if risk_level in risk_distribution:
                     risk_distribution[risk_level] += 1
         
@@ -230,15 +254,30 @@ def get_users():
         # Format user data with masking
         formatted_users = []
         for user in users:
-            # Get status display info
-            status_info = get_user_status_display(user.get('status', 'active'))
+            stored_status = user.get('status', 'active')
+            effective_status = stored_status
+
+            # Activity-based status for regular active/inactive accounts:
+            # if no login in 30 days, treat as inactive; otherwise active.
+            if stored_status in ['active', 'inactive']:
+                last_login = user.get('last_login')
+                reference_time = last_login or user.get('created_at')
+                if not reference_time:
+                    effective_status = 'inactive'
+                else:
+                    inactivity_days = (datetime.utcnow() - reference_time).days
+                    effective_status = 'inactive' if inactivity_days >= 30 else 'active'
+
+            # Get status display info from effective status
+            status_info = get_user_status_display(effective_status)
             
             formatted_user = {
                 'id': str(user['_id']),
                 'name': user.get('name', 'N/A'),
                 'email': user.get('email', 'N/A'),
                 'role': user.get('role', 'user'),
-                'status': user.get('status', 'active'),
+                'status': effective_status,
+                'stored_status': stored_status,
                 'status_display': status_info,
                 'reports_count': user.get('reports_count', 0),
                 'created_at': user.get('created_at', datetime.utcnow()).isoformat(),
@@ -264,6 +303,110 @@ def get_users():
     except Exception as e:
         print(f"Get users error: {str(e)}")
         return jsonify({'error': f'Failed to get users: {str(e)}'}), 500
+
+
+@admin_bp.route('/users', methods=['POST'])
+@admin_required
+def create_user():
+    """
+    Create a new user account from admin panel.
+
+    Request Body:
+        name (str): Required
+        email (str): Required
+        password (str): Required
+        age (int): Optional
+        gender (str): Optional
+        role (str): Optional (user/admin)
+        status (str): Optional (active/inactive/suspended/deactivated)
+
+    Response:
+        201: User created
+        400: Validation error
+        409: Email already exists
+        500: Server error
+    """
+    try:
+        db = get_db()
+        data = request.get_json() or {}
+
+        name = (data.get('name') or '').strip()
+        email = (data.get('email') or '').strip().lower()
+        password = data.get('password') or ''
+        age = data.get('age')
+        gender = data.get('gender')
+        role = (data.get('role') or 'user').strip().lower()
+        status = (data.get('status') or 'active').strip().lower()
+
+        if not name or not email or not password:
+            return jsonify({'error': 'Name, email, and password are required'}), 400
+
+        if not validate_email(email):
+            return jsonify({'error': 'Invalid email format'}), 400
+
+        pwd_ok, pwd_msg = validate_password(password)
+        if not pwd_ok:
+            return jsonify({'error': pwd_msg}), 400
+
+        valid_roles = ['user', 'admin']
+        valid_statuses = ['active', 'inactive', 'suspended', 'deactivated']
+
+        if role not in valid_roles:
+            return jsonify({'error': f'Invalid role. Must be one of: {valid_roles}'}), 400
+
+        if status not in valid_statuses:
+            return jsonify({'error': f'Invalid status. Must be one of: {valid_statuses}'}), 400
+
+        if db.users.find_one({'email': email}):
+            return jsonify({'error': 'Email already registered'}), 409
+
+        password_hash = hash_password(password)
+        now = datetime.utcnow()
+
+        user_doc = {
+            'name': name,
+            'email': email,
+            'password': password_hash,
+            'age': age,
+            'gender': gender,
+            'role': role,
+            'status': status,
+            'created_at': now,
+            'updated_at': now,
+            'last_login': None,
+            'login_count': 0,
+            'reports_count': 0
+        }
+
+        result = db.users.insert_one(user_doc)
+
+        log_admin_action(
+            action='create_user',
+            target_type='user',
+            target_id=str(result.inserted_id),
+            details={
+                'email': email,
+                'name': name,
+                'role': role,
+                'status': status
+            }
+        )
+
+        return jsonify({
+            'message': 'User created successfully',
+            'user': {
+                'id': str(result.inserted_id),
+                'name': name,
+                'email': email,
+                'role': role,
+                'status': status,
+                'reports_count': 0,
+                'created_at': now.isoformat()
+            }
+        }), 201
+
+    except Exception as e:
+        return jsonify({'error': f'Failed to create user: {str(e)}'}), 500
 
 
 @admin_bp.route('/users/<user_id>', methods=['GET'])
@@ -421,6 +564,192 @@ def update_user_status(user_id):
         
     except Exception as e:
         return jsonify({'error': f'Failed to update user status: {str(e)}'}), 500
+
+
+@admin_bp.route('/users/<user_id>', methods=['PUT'])
+@admin_required
+def update_user(user_id):
+    """
+    Update editable user profile fields from admin panel.
+
+    Path Parameters:
+        user_id: MongoDB ObjectId of the user
+
+    Request Body:
+        name (str): Optional
+        email (str): Optional
+        age (int): Optional
+        gender (str): Optional
+        role (str): Optional
+        status (str): Optional
+
+    Response:
+        200: User updated
+        400: Validation error
+        404: User not found
+        409: Email conflict
+        500: Server error
+    """
+    try:
+        db = get_db()
+        data = request.get_json() or {}
+
+        user = db.users.find_one({'_id': ObjectId(user_id)})
+        if not user:
+            return jsonify({'error': 'User not found'}), 404
+
+        if str(request.admin_id) == user_id and data.get('role') == 'user':
+            return jsonify({'error': 'Cannot remove your own admin role'}), 400
+
+        update_data = {}
+        allowed_fields = ['name', 'email', 'age', 'gender', 'role', 'status']
+
+        for field in allowed_fields:
+            if field in data:
+                update_data[field] = data[field]
+
+        if not update_data:
+            return jsonify({'error': 'No valid fields provided for update'}), 400
+
+        if 'name' in update_data:
+            update_data['name'] = str(update_data['name']).strip()
+            if not update_data['name']:
+                return jsonify({'error': 'Name cannot be empty'}), 400
+
+        if 'email' in update_data:
+            email = str(update_data['email']).strip().lower()
+            if not validate_email(email):
+                return jsonify({'error': 'Invalid email format'}), 400
+            existing = db.users.find_one({'email': email, '_id': {'$ne': ObjectId(user_id)}})
+            if existing:
+                return jsonify({'error': 'Email already registered'}), 409
+            update_data['email'] = email
+
+        if 'role' in update_data:
+            valid_roles = ['user', 'admin']
+            role = str(update_data['role']).strip().lower()
+            if role not in valid_roles:
+                return jsonify({'error': f'Invalid role. Must be one of: {valid_roles}'}), 400
+            update_data['role'] = role
+
+        if 'status' in update_data:
+            valid_statuses = ['active', 'inactive', 'suspended', 'deactivated']
+            status = str(update_data['status']).strip().lower()
+            if status not in valid_statuses:
+                return jsonify({'error': f'Invalid status. Must be one of: {valid_statuses}'}), 400
+            if str(request.admin_id) == user_id and status in ['suspended', 'deactivated']:
+                return jsonify({'error': 'Cannot suspend or deactivate your own admin account'}), 400
+            update_data['status'] = status
+
+        update_data['updated_at'] = datetime.utcnow()
+
+        db.users.update_one({'_id': ObjectId(user_id)}, {'$set': update_data})
+
+        log_admin_action(
+            action='update_user',
+            target_type='user',
+            target_id=user_id,
+            details={
+                'updated_fields': list(update_data.keys()),
+                'user_email': update_data.get('email', user.get('email'))
+            }
+        )
+
+        updated = db.users.find_one({'_id': ObjectId(user_id)})
+
+        return jsonify({
+            'message': 'User updated successfully',
+            'user': {
+                'id': str(updated['_id']),
+                'name': updated.get('name'),
+                'email': updated.get('email'),
+                'age': updated.get('age'),
+                'gender': updated.get('gender'),
+                'role': updated.get('role', 'user'),
+                'status': updated.get('status', 'active'),
+                'reports_count': updated.get('reports_count', 0),
+                'created_at': updated.get('created_at').isoformat() if updated.get('created_at') else None,
+                'updated_at': updated.get('updated_at').isoformat() if updated.get('updated_at') else None,
+            }
+        }), 200
+
+    except Exception as e:
+        return jsonify({'error': f'Failed to update user: {str(e)}'}), 500
+
+
+@admin_bp.route('/users/<user_id>', methods=['DELETE'])
+@admin_required
+def delete_user(user_id):
+    """
+    Delete a user account from admin panel.
+
+    Path Parameters:
+        user_id: MongoDB ObjectId of the user
+
+    Query Parameters:
+        hard (bool): If true, permanently deletes user and reports. Default true.
+
+    Response:
+        200: User deleted/deactivated
+        400: Invalid operation
+        404: User not found
+        500: Server error
+    """
+    try:
+        db = get_db()
+
+        user = db.users.find_one({'_id': ObjectId(user_id)})
+        if not user:
+            return jsonify({'error': 'User not found'}), 404
+
+        if str(request.admin_id) == user_id:
+            return jsonify({'error': 'Cannot delete your own admin account'}), 400
+
+        if user.get('role') == 'admin':
+            return jsonify({'error': 'Cannot delete another admin account from this endpoint'}), 400
+
+        hard_delete = request.args.get('hard', 'true').lower() == 'true'
+
+        if hard_delete:
+            db.reports.delete_many({'user_id': ObjectId(user_id)})
+            db.notifications.delete_many({'user_id': ObjectId(user_id)})
+            db.users.delete_one({'_id': ObjectId(user_id)})
+            message = 'User permanently deleted'
+            action = 'delete_user'
+        else:
+            db.users.update_one(
+                {'_id': ObjectId(user_id)},
+                {
+                    '$set': {
+                        'status': 'deactivated',
+                        'updated_at': datetime.utcnow(),
+                        'deleted_at': datetime.utcnow(),
+                        'deleted_by': ObjectId(request.admin_id)
+                    }
+                }
+            )
+            message = 'User deactivated successfully'
+            action = 'deactivate_user'
+
+        log_admin_action(
+            action=action,
+            target_type='user',
+            target_id=user_id,
+            details={
+                'email': user.get('email'),
+                'name': user.get('name'),
+                'hard_delete': hard_delete
+            }
+        )
+
+        return jsonify({
+            'message': message,
+            'user_id': user_id,
+            'hard_delete': hard_delete
+        }), 200
+
+    except Exception as e:
+        return jsonify({'error': f'Failed to delete user: {str(e)}'}), 500
 
 
 # =============================================================================
@@ -663,9 +992,16 @@ def get_predictions_summary():
         for report in reports:
             risk_summary = []
             for disease, prediction in report.get('risk_predictions', {}).items():
+                # Ensure risk_level is always properly mapped
+                risk_level = prediction.get('risk_level')
+                if not risk_level or risk_level == 'Unknown':
+                    # Fallback: calculate from score if level is missing/invalid
+                    risk_score = prediction.get('risk_score', 0)
+                    risk_level = get_risk_level_from_score(risk_score)
+                
                 risk_summary.append({
                     'disease': disease,
-                    'risk_level': prediction.get('risk_level', 'Unknown'),
+                    'risk_level': risk_level,
                     'risk_score': prediction.get('risk_score', 0)
                     # DO NOT include: recommendations, parameters, etc.
                 })
@@ -703,7 +1039,7 @@ def get_risk_distribution():
     Get distribution of risk levels across all predictions.
     
     Response:
-        200: Risk level distribution
+        200: Risk level distribution with keys: Low, Moderate, High, Critical
         500: Server error
     """
     try:
@@ -717,20 +1053,26 @@ def get_risk_distribution():
             {'risk_predictions': 1}
         )
         
-        # Calculate distribution
-        distribution = {'high': 0, 'medium': 0, 'low': 0, 'unknown': 0}
+        # Calculate distribution with proper risk level keys
+        distribution = {'Low': 0, 'Moderate': 0, 'High': 0, 'Critical': 0}
         disease_risks = {}
         
         for report in reports:
             for disease, prediction in report.get('risk_predictions', {}).items():
-                risk_level = prediction.get('risk_level', 'unknown').lower()
-                if risk_level not in distribution:
-                    risk_level = 'unknown'
-                distribution[risk_level] += 1
+                # Get risk_level or calculate from score
+                risk_level = prediction.get('risk_level')
+                if not risk_level or risk_level not in distribution:
+                    # Fallback: calculate from score if level is missing/invalid
+                    risk_score = prediction.get('risk_score', 0)
+                    risk_level = get_risk_level_from_score(risk_score)
+                
+                # Increment overall distribution
+                if risk_level in distribution:
+                    distribution[risk_level] += 1
                 
                 # Track by disease
                 if disease not in disease_risks:
-                    disease_risks[disease] = {'high': 0, 'medium': 0, 'low': 0}
+                    disease_risks[disease] = {'Low': 0, 'Moderate': 0, 'High': 0, 'Critical': 0}
                 if risk_level in disease_risks[disease]:
                     disease_risks[disease][risk_level] += 1
         
@@ -778,7 +1120,12 @@ def get_model_info():
                 'diabetes', 'heart_disease', 'kidney_disease', 
                 'liver_disease', 'thyroid_disease'
             ],
-            'status': 'active'
+            'status': 'active',
+            # Additional runtime fields for the admin UI
+            'model_loaded': False,
+            'scaler_loaded': False,
+            'feature_count': None,
+            'diseases_predicted': []
         }
         
         if os.path.exists(metadata_file):
@@ -788,6 +1135,26 @@ def get_model_info():
                     model_info.update(metadata)
             except Exception:
                 pass
+
+        # Detect presence of model artifact files (joblib) in known model folders
+        try:
+            services_models_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'services', 'models')
+            glob_path = os.path.join(services_models_dir, '*.joblib')
+            joblib_files = glob.glob(glob_path)
+            if not joblib_files:
+                # Also check configured models path
+                glob_path2 = os.path.join(models_path, '*.joblib')
+                joblib_files = glob.glob(glob_path2)
+
+            if joblib_files:
+                model_info['model_loaded'] = True
+                model_info['diseases_predicted'] = model_info.get('supported_diseases', [])
+                model_info['feature_count'] = metadata.get('feature_count') if 'metadata' in locals() and isinstance(metadata, dict) else model_info.get('feature_count')
+                # Look for any scaler file
+                model_info['scaler_loaded'] = any('scaler' in os.path.basename(p).lower() for p in joblib_files)
+        except Exception:
+            # best-effort; don't fail the endpoint
+            pass
         
         return jsonify({
             'message': 'Model information retrieved',
@@ -846,7 +1213,10 @@ def get_extraction_stats():
         return jsonify({
             'message': 'Extraction statistics retrieved',
             'statistics': {
-                'success_rate': stats,
+                'total_extracted': stats.get('total', 0),
+                'successful': stats.get('success', 0),
+                'failed': stats.get('failed', 0),
+                'success_rate': stats.get('success_rate', None),
                 'recent_failures': recent_failures,
                 'trend': trend
             }
@@ -894,6 +1264,50 @@ def get_prediction_errors():
         
     except Exception as e:
         return jsonify({'error': f'Failed to get prediction errors: {str(e)}'}), 500
+
+
+@admin_bp.route('/system/prediction-stats', methods=['GET'])
+@admin_required
+def get_prediction_stats():
+    """
+    Get prediction statistics: total, successful, failed, avg processing time.
+    """
+    try:
+        db = get_db()
+
+        log_admin_action('view_prediction_stats', 'system')
+
+        days = int(request.args.get('days', 7))
+        start_date = datetime.utcnow() - timedelta(days=days)
+
+        # Total predictions in the period
+        total = db.prediction_logs.count_documents({'timestamp': {'$gte': start_date}})
+        failed = db.prediction_logs.count_documents({'status': 'error', 'timestamp': {'$gte': start_date}})
+        success = db.prediction_logs.count_documents({'status': 'success', 'timestamp': {'$gte': start_date}})
+
+        # Average prediction time (ms)
+        try:
+            pipeline = [
+                {'$match': {'timestamp': {'$gte': start_date}, 'processing_time_ms': {'$exists': True}}},
+                {'$group': {'_id': None, 'avgTime': {'$avg': '$processing_time_ms'}}}
+            ]
+            agg = list(db.prediction_logs.aggregate(pipeline))
+            avg_time = round(agg[0]['avgTime'], 1) if agg else None
+        except Exception:
+            avg_time = None
+
+        return jsonify({
+            'message': 'Prediction stats retrieved',
+            'prediction_stats': {
+                'total_predictions': total,
+                'successful': success,
+                'failed': failed,
+                'avg_prediction_time': avg_time
+            }
+        }), 200
+
+    except Exception as e:
+        return jsonify({'error': f'Failed to get prediction stats: {str(e)}'}), 500
 
 
 # =============================================================================

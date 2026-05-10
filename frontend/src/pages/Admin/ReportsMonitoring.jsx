@@ -1,515 +1,125 @@
 /**
- * Reports Monitoring Page
- * =======================
- * Admin page for monitoring uploaded medical reports.
- * 
- * Features:
- * - View report metadata (without sensitive medical data)
- * - Filter by date, user, disease type
- * - Report statistics and charts
- * - Processing status overview
- * 
- * Privacy:
- * - Only displays report metadata
- * - Medical parameters and values are NOT shown
+ * Reports Monitoring — Unified Slate Dark
  */
-
 import React, { useState, useEffect, useCallback } from 'react';
-import {
-  DocumentTextIcon,
-  FunnelIcon,
-  ArrowPathIcon,
-  ExclamationTriangleIcon,
-  CheckCircleIcon,
-  ClockIcon,
-  ChartBarIcon
-} from '@heroicons/react/24/outline';
-
-// Import admin components and layout
-import AdminLayout from '../../components/Admin/AdminLayout';
-import StatsCard from '../../components/Admin/StatsCard';
-import { BarChart, DonutChart } from '../../components/Admin/ChartComponents';
-
-// Import admin API
+import { FileBarChart, Filter, RefreshCw, Eye, Calendar, Search, ChevronLeft, ChevronRight } from 'lucide-react';
+import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
 import { getReportsSummary, getReportStatistics } from '../../services/adminApi';
+import FancySelect from '../../components/Common/FancySelect';
 
-/**
- * Format date for display
- */
-const formatDate = (dateString) => {
-  if (!dateString) return 'N/A';
-  return new Date(dateString).toLocaleDateString('en-US', {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit'
-  });
-};
+const C = { dim: '#64748b', muted: '#94a3b8', blue: '#2CB97D', cyan: '#1F8F5E', green: '#2CB97D', yellow: '#eab308', red: '#ef4444' };
+const ChartTooltip = ({ active, payload, label }) => { if (!active || !payload?.length) return null; return (<div className="bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs shadow-xl"><p className="text-slate-300 font-medium mb-1">{label}</p>{payload.map((p, i) => <p key={i} style={{ color: p.color }} className="font-semibold">{p.name}: {p.value}</p>)}</div>); };
+const formatDate = d => d ? new Date(d).toLocaleDateString() : 'N/A';
 
 const ReportsMonitoring = () => {
-  // State management
-  const [reports, setReports] = useState([]);
-  const [statistics, setStatistics] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [statsLoading, setStatsLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [pagination, setPagination] = useState({
-    page: 1,
-    limit: 20,
-    total: 0,
-    pages: 1
-  });
-
-  // Filter state
-  const [showFilters, setShowFilters] = useState(false);
+  const [reports, setReports] = useState([]); const [stats, setStats] = useState(null);
+  const [loading, setLoading] = useState(true); const [error, setError] = useState(null);
+  const [page, setPage] = useState(1); const [totalPages, setTotalPages] = useState(1); const [total, setTotal] = useState(0);
   const [diseaseFilter, setDiseaseFilter] = useState('');
-  const [dateFrom, setDateFrom] = useState('');
-  const [dateTo, setDateTo] = useState('');
 
-  /**
-   * Fetch reports from API
-   */
   const fetchReports = useCallback(async () => {
     try {
-      setLoading(true);
-      setError(null);
+      setLoading(true); setError(null);
+      const params = { page, limit: 20, ...(diseaseFilter && { disease_type: diseaseFilter }) };
+      const res = await getReportsSummary(params); setReports(res.data.reports || []); setTotalPages(res.data.pagination?.pages || res.data.pages || 1); setTotal(res.data.pagination?.total || res.data.total || 0);
+    } catch (err) { setError(err.response?.data?.error || 'Failed to load'); } finally { setLoading(false); }
+  }, [page, diseaseFilter]);
 
-      const params = {
-        page: pagination.page,
-        limit: pagination.limit,
-        ...(diseaseFilter && { disease_type: diseaseFilter }),
-        ...(dateFrom && { date_from: dateFrom }),
-        ...(dateTo && { date_to: dateTo })
-      };
-
-      const response = await getReportsSummary(params);
-      setReports(response.data.reports);
-      setPagination(response.data.pagination);
-
-      console.log('Reports loaded:', response.data.reports.length);
-    } catch (err) {
-      console.error('Failed to load reports:', err);
-      setError(err.response?.data?.error || 'Failed to load reports');
-    } finally {
-      setLoading(false);
-    }
-  }, [pagination.page, pagination.limit, diseaseFilter, dateFrom, dateTo]);
-
-  /**
-   * Fetch report statistics
-   */
-  const fetchStatistics = async () => {
+  const fetchStats = async () => {
     try {
-      setStatsLoading(true);
-      const response = await getReportStatistics();
-      setStatistics(response.data.statistics);
-    } catch (err) {
-      console.error('Failed to load statistics:', err);
-    } finally {
-      setStatsLoading(false);
-    }
+      const res = await getReportStatistics();
+      const s = res.data?.statistics || res.data || {};
+      setStats({
+        totalReports: s.processing_stats?.total || 0,
+        thisMonth: (s.reports_over_time || []).reduce((sum, d) => sum + (d.count || 0), 0),
+        diseaseTypes: (s.disease_distribution || []).length,
+        byDisease: (s.disease_distribution || []).map(d => ({
+          name: (d._id || 'General').replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase()),
+          count: d.count || 0
+        }))
+      });
+    } catch (err) { console.error(err); }
   };
 
-  // Fetch data on mount and when filters change
-  useEffect(() => {
-    fetchReports();
-  }, [fetchReports]);
+  useEffect(() => { fetchReports(); }, [fetchReports]);
+  useEffect(() => { fetchStats(); }, []);
 
-  useEffect(() => {
-    fetchStatistics();
-  }, []);
-
-  /**
-   * Handle page change
-   */
-  const handlePageChange = (newPage) => {
-    setPagination(prev => ({ ...prev, page: newPage }));
-  };
-
-  /**
-   * Apply filters
-   */
-  const applyFilters = () => {
-    setPagination(prev => ({ ...prev, page: 1 }));
-  };
-
-  /**
-   * Clear filters
-   */
-  const clearFilters = () => {
-    setDiseaseFilter('');
-    setDateFrom('');
-    setDateTo('');
-    setPagination(prev => ({ ...prev, page: 1 }));
-  };
-
-  // Prepare chart data
-  const diseaseDistribution = statistics?.disease_distribution?.slice(0, 6).map((item, index) => ({
-    label: item._id || 'Unknown',
-    value: item.count,
-    color: ['#6366f1', '#8b5cf6', '#a855f7', '#d946ef', '#ec4899', '#f43f5e'][index % 6]
-  })) || [];
-
-  const processingData = statistics?.processing_stats ? [
-    { label: 'Processed', value: statistics.processing_stats.processed, color: '#10b981' },
-    { label: 'Pending', value: statistics.processing_stats.pending, color: '#f59e0b' }
-  ] : [];
+  const chartData = stats?.byDisease || [];
 
   return (
-    <AdminLayout>
-      {/* Page Header */}
-      <div className="mb-6">
-        <h1 className="text-2xl font-bold text-gray-900">Reports Monitoring</h1>
-        <p className="text-sm text-gray-500 mt-1">
-          Monitor uploaded medical reports (sensitive data is protected)
-        </p>
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div><h1 className="text-2xl font-display font-bold text-white">Reports Monitoring</h1><p className="text-sm text-slate-400 mt-1">Track uploaded health reports</p></div>
+        <button onClick={() => { fetchReports(); fetchStats(); }} disabled={loading} className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium text-slate-400 border border-slate-700 hover:bg-slate-800 hover:text-white transition-all"><RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} /> Refresh</button>
       </div>
 
-      {/* Statistics Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-6 mb-8">
-        <StatsCard
-          title="Total Reports"
-          value={statistics?.processing_stats?.total || 0}
-          icon={DocumentTextIcon}
-          iconColor="bg-blue-500"
-          loading={statsLoading}
-        />
-        <StatsCard
-          title="Processed"
-          value={statistics?.processing_stats?.processed || 0}
-          icon={CheckCircleIcon}
-          iconColor="bg-green-500"
-          loading={statsLoading}
-        />
-        <StatsCard
-          title="Pending"
-          value={statistics?.processing_stats?.pending || 0}
-          icon={ClockIcon}
-          iconColor="bg-yellow-500"
-          loading={statsLoading}
-        />
-        <StatsCard
-          title="Avg. Parameters"
-          value={statistics?.average_parameters_per_report || 0}
-          icon={ChartBarIcon}
-          iconColor="bg-purple-500"
-          loading={statsLoading}
-          description="Per report"
-        />
-      </div>
-
-      {/* Statistics Charts */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
-        {/* Disease Distribution */}
-        <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
-          <h3 className="text-lg font-semibold text-gray-900 mb-4">Reports by Disease Type</h3>
-          {diseaseDistribution.length > 0 ? (
-            <BarChart
-              data={diseaseDistribution}
-              orientation="horizontal"
-              height={200}
-            />
-          ) : (
-            <div className="flex items-center justify-center h-48 text-gray-400">
-              {statsLoading ? 'Loading...' : 'No data available'}
+      {/* Stats Cards */}
+      {stats && (
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
+          {[{ l: 'Total Reports', v: stats.totalReports ?? 0, accent: C.blue }, { l: 'This Month', v: stats.thisMonth ?? 0, accent: C.cyan }, { l: 'Disease Types', v: stats.diseaseTypes ?? 0, accent: C.green }].map(s => (
+            <div key={s.l} className="bg-slate-800/50 border border-slate-700/50 rounded-2xl p-5">
+              <p className="text-xs uppercase tracking-wider text-slate-500 font-medium">{s.l}</p>
+              <p className="text-2xl font-bold text-white mt-1">{s.v}</p>
             </div>
-          )}
-        </div>
-
-        {/* Processing Status */}
-        <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
-          <h3 className="text-lg font-semibold text-gray-900 mb-4">Processing Status</h3>
-          {processingData.length > 0 && (processingData[0].value > 0 || processingData[1].value > 0) ? (
-            <DonutChart
-              data={processingData}
-              size={180}
-              centerValue={statistics?.processing_stats?.total || 0}
-              centerLabel="Total"
-            />
-          ) : (
-            <div className="flex items-center justify-center h-48 text-gray-400">
-              {statsLoading ? 'Loading...' : 'No data available'}
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Filters Section */}
-      <div className="mb-6 bg-white rounded-lg shadow-sm border border-gray-200 p-4">
-        <div className="flex flex-col sm:flex-row gap-4">
-          {/* Filter Toggle */}
-          <button
-            onClick={() => setShowFilters(!showFilters)}
-            className={`inline-flex items-center px-4 py-2 border rounded-md text-sm font-medium ${
-              showFilters || diseaseFilter || dateFrom || dateTo
-                ? 'border-indigo-500 text-indigo-600 bg-indigo-50'
-                : 'border-gray-300 text-gray-700 bg-white hover:bg-gray-50'
-            }`}
-          >
-            <FunnelIcon className="h-5 w-5 mr-2" />
-            Filters {(diseaseFilter || dateFrom || dateTo) && '(Active)'}
-          </button>
-
-          {/* Refresh Button */}
-          <button
-            onClick={() => {
-              fetchReports();
-              fetchStatistics();
-            }}
-            disabled={loading}
-            className="inline-flex items-center px-4 py-2 border border-gray-300 rounded-md text-sm font-medium text-gray-700 bg-white hover:bg-gray-50 disabled:opacity-50"
-          >
-            <ArrowPathIcon className={`h-5 w-5 mr-2 ${loading ? 'animate-spin' : ''}`} />
-            Refresh
-          </button>
-        </div>
-
-        {/* Expanded Filters */}
-        {showFilters && (
-          <div className="mt-4 pt-4 border-t border-gray-200 grid grid-cols-1 sm:grid-cols-3 gap-4">
-            {/* Disease Type Filter */}
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Disease Type
-              </label>
-              <select
-                value={diseaseFilter}
-                onChange={(e) => setDiseaseFilter(e.target.value)}
-                className="w-full border border-gray-300 rounded-md px-3 py-2 focus:ring-indigo-500 focus:border-indigo-500"
-              >
-                <option value="">All Types</option>
-                <option value="diabetes">Diabetes</option>
-                <option value="heart_disease">Heart Disease</option>
-                <option value="kidney_disease">Kidney Disease</option>
-                <option value="liver_disease">Liver Disease</option>
-                <option value="thyroid_disease">Thyroid Disease</option>
-              </select>
-            </div>
-
-            {/* Date From */}
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Date From
-              </label>
-              <input
-                type="date"
-                value={dateFrom}
-                onChange={(e) => setDateFrom(e.target.value)}
-                className="w-full border border-gray-300 rounded-md px-3 py-2 focus:ring-indigo-500 focus:border-indigo-500"
-              />
-            </div>
-
-            {/* Date To */}
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Date To
-              </label>
-              <input
-                type="date"
-                value={dateTo}
-                onChange={(e) => setDateTo(e.target.value)}
-                className="w-full border border-gray-300 rounded-md px-3 py-2 focus:ring-indigo-500 focus:border-indigo-500"
-              />
-            </div>
-
-            {/* Filter Actions */}
-            <div className="sm:col-span-3 flex justify-end gap-2">
-              <button
-                onClick={clearFilters}
-                className="px-4 py-2 text-sm text-gray-600 hover:text-gray-800"
-              >
-                Clear
-              </button>
-              <button
-                onClick={applyFilters}
-                className="px-4 py-2 bg-indigo-600 text-white rounded-md text-sm font-medium hover:bg-indigo-700"
-              >
-                Apply Filters
-              </button>
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Error Message */}
-      {error && (
-        <div className="mb-6 bg-red-50 border border-red-200 rounded-md p-4">
-          <div className="flex">
-            <ExclamationTriangleIcon className="h-5 w-5 text-red-400" />
-            <p className="ml-3 text-sm text-red-700">{error}</p>
-          </div>
+          ))}
         </div>
       )}
 
-      {/* Reports Table */}
-      <div className="bg-white rounded-lg shadow-sm border border-gray-200 overflow-hidden">
-        {loading ? (
-          <div className="animate-pulse">
-            <div className="h-12 bg-gray-100" />
-            {[...Array(5)].map((_, i) => (
-              <div key={i} className="h-16 border-t border-gray-200 flex items-center px-6 space-x-4">
-                <div className="w-8 h-8 bg-gray-200 rounded" />
-                <div className="flex-1 space-y-2">
-                  <div className="h-4 bg-gray-200 rounded w-1/4" />
-                  <div className="h-3 bg-gray-200 rounded w-1/2" />
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : reports.length === 0 ? (
-          <div className="text-center py-12">
-            <DocumentTextIcon className="mx-auto h-12 w-12 text-gray-300" />
-            <p className="mt-2 text-sm text-gray-500">No reports found</p>
-          </div>
-        ) : (
-          <>
+      {/* Chart */}
+      {chartData.length > 0 && (
+        <div className="bg-slate-800/50 border border-slate-700/50 rounded-2xl p-6">
+          <h3 className="text-base font-semibold text-white mb-4">Reports by Disease Type</h3>
+          <ResponsiveContainer width="100%" height={240}>
+            <BarChart data={chartData}><CartesianGrid strokeDasharray="3 3" stroke="#334155" /><XAxis dataKey="name" tick={{ fill: C.dim, fontSize: 12 }} axisLine={{ stroke: '#334155' }} /><YAxis tick={{ fill: C.dim, fontSize: 12 }} axisLine={{ stroke: '#334155' }} /><Tooltip content={<ChartTooltip />} /><Bar dataKey="count" fill={C.blue} radius={[6, 6, 0, 0]} barSize={32} /></BarChart>
+          </ResponsiveContainer>
+        </div>
+      )}
+
+      {/* Filter */}
+      <div className="bg-slate-800/50 border border-slate-700/50 rounded-2xl p-4 flex gap-3 items-center">
+        <Filter className="w-4 h-4 text-slate-500" />
+        <FancySelect value={diseaseFilter} onChange={e => { setDiseaseFilter(e.target.value); setPage(1); }}>
+          <option value="">All Diseases</option>
+          <option value="diabetes">Diabetes</option>
+          <option value="heart_disease">Heart Disease</option>
+          <option value="kidney_disease">Kidney Disease</option>
+          <option value="liver_disease">Liver Disease</option>
+        </FancySelect>
+      </div>
+
+      {error && <div className="bg-red-500/10 border border-red-500/20 rounded-xl p-4"><p className="text-sm text-red-400">{error}</p></div>}
+
+      <p className="text-sm text-slate-500">{total} reports total</p>
+
+      {loading ? (
+        <div className="flex items-center justify-center min-h-[40vh]"><RefreshCw className="w-10 h-10 text-[#2CB97D] animate-spin" /></div>
+      ) : (
+        <>
+          <div className="bg-slate-800/50 border border-slate-700/50 rounded-2xl overflow-hidden">
             <div className="overflow-x-auto">
-              <table className="min-w-full divide-y divide-gray-200">
-                <thead className="bg-gray-50">
-                  <tr>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                      Report
-                    </th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                      User
-                    </th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                      Disease Type
-                    </th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                      Parameters
-                    </th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                      Risk Predicted
-                    </th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                      Upload Date
-                    </th>
+            <table className="min-w-full"><thead className="bg-slate-900/60"><tr>
+              <th className="px-6 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wider">User</th>
+              <th className="px-6 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wider">Disease Type</th>
+              <th className="px-6 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wider">Status</th>
+              <th className="px-6 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wider">Date</th>
+            </tr></thead>
+              <tbody className="divide-y divide-slate-700/30">
+                {reports.map((r, i) => (
+                  <tr key={r._id || i} className="hover:bg-slate-800/30 transition-colors">
+                    <td className="px-6 py-4 text-sm text-white font-medium">{r.user_name || 'N/A'}</td>
+                    <td className="px-6 py-4"><span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[#DFF7E8] text-[#1F8F5E] border border-[#2CB97D]/25">{r.disease_type?.replace(/_/g, ' ')?.replace(/\b\w/g, l => l.toUpperCase()) || 'General'}</span></td>
+                    <td className="px-6 py-4 text-sm text-slate-300 capitalize">{r.status || 'processed'}</td>
+                    <td className="px-6 py-4 text-sm text-slate-400">{formatDate(r.created_at)}</td>
                   </tr>
-                </thead>
-                <tbody className="bg-white divide-y divide-gray-200">
-                  {reports.map((report) => (
-                    <tr key={report._id} className="hover:bg-gray-50">
-                      {/* Report info */}
-                      <td className="px-6 py-4 whitespace-nowrap">
-                        <div className="flex items-center">
-                          <DocumentTextIcon className="h-8 w-8 text-gray-400" />
-                          <div className="ml-3">
-                            <p className="text-sm font-medium text-gray-900 truncate max-w-xs">
-                              {report.filename || 'Unnamed Report'}
-                            </p>
-                            <p className="text-xs text-gray-500">
-                              {report.test_name || 'General Test'}
-                            </p>
-                          </div>
-                        </div>
-                      </td>
-
-                      {/* User */}
-                      <td className="px-6 py-4 whitespace-nowrap">
-                        <p className="text-sm text-gray-900">{report.user_name || 'N/A'}</p>
-                        <p className="text-xs text-gray-500">{report.user_email || ''}</p>
-                      </td>
-
-                      {/* Disease Type */}
-                      <td className="px-6 py-4 whitespace-nowrap">
-                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-800">
-                          {report.disease_type || 'General'}
-                        </span>
-                      </td>
-
-                      {/* Parameters Count */}
-                      <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                        {report.parameters_count || 0} extracted
-                      </td>
-
-                      {/* Has Risk Predictions */}
-                      <td className="px-6 py-4 whitespace-nowrap">
-                        {report.has_risk_predictions ? (
-                          <span className="inline-flex items-center text-green-600">
-                            <CheckCircleIcon className="h-5 w-5" />
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center text-gray-400">
-                            <ClockIcon className="h-5 w-5" />
-                          </span>
-                        )}
-                      </td>
-
-                      {/* Upload Date */}
-                      <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                        {formatDate(report.created_at)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+                ))}
+                {reports.length === 0 && <tr><td colSpan="4" className="px-6 py-12 text-center text-slate-400"><FileBarChart className="w-12 h-12 text-slate-600 mx-auto mb-3" />No reports found</td></tr>}
+              </tbody></table>
             </div>
-
-            {/* Pagination */}
-            {pagination.pages > 1 && (
-              <div className="bg-white px-4 py-3 flex items-center justify-between border-t border-gray-200">
-                <div className="flex-1 flex justify-between sm:hidden">
-                  <button
-                    onClick={() => handlePageChange(pagination.page - 1)}
-                    disabled={pagination.page <= 1}
-                    className="relative inline-flex items-center px-4 py-2 border border-gray-300 text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50 disabled:opacity-50"
-                  >
-                    Previous
-                  </button>
-                  <button
-                    onClick={() => handlePageChange(pagination.page + 1)}
-                    disabled={pagination.page >= pagination.pages}
-                    className="ml-3 relative inline-flex items-center px-4 py-2 border border-gray-300 text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50 disabled:opacity-50"
-                  >
-                    Next
-                  </button>
-                </div>
-                <div className="hidden sm:flex-1 sm:flex sm:items-center sm:justify-between">
-                  <p className="text-sm text-gray-700">
-                    Showing{' '}
-                    <span className="font-medium">{(pagination.page - 1) * pagination.limit + 1}</span>
-                    {' '}to{' '}
-                    <span className="font-medium">
-                      {Math.min(pagination.page * pagination.limit, pagination.total)}
-                    </span>
-                    {' '}of{' '}
-                    <span className="font-medium">{pagination.total}</span> reports
-                  </p>
-                  <nav className="relative z-0 inline-flex rounded-md shadow-sm -space-x-px">
-                    <button
-                      onClick={() => handlePageChange(pagination.page - 1)}
-                      disabled={pagination.page <= 1}
-                      className="relative inline-flex items-center px-2 py-2 rounded-l-md border border-gray-300 bg-white text-sm font-medium text-gray-500 hover:bg-gray-50 disabled:opacity-50"
-                    >
-                      Previous
-                    </button>
-                    <button
-                      onClick={() => handlePageChange(pagination.page + 1)}
-                      disabled={pagination.page >= pagination.pages}
-                      className="relative inline-flex items-center px-2 py-2 rounded-r-md border border-gray-300 bg-white text-sm font-medium text-gray-500 hover:bg-gray-50 disabled:opacity-50"
-                    >
-                      Next
-                    </button>
-                  </nav>
-                </div>
-              </div>
-            )}
-          </>
-        )}
-      </div>
-
-      {/* Privacy Notice */}
-      <div className="mt-6 p-4 bg-yellow-50 border border-yellow-200 rounded-md">
-        <p className="text-sm text-yellow-800">
-          <strong>Privacy Notice:</strong> This view displays report metadata only. Individual
-          medical test values, parameters, and detailed health information are not shown to protect
-          patient privacy and comply with data protection regulations.
-        </p>
-      </div>
-    </AdminLayout>
+          </div>
+          {totalPages > 1 && <div className="flex items-center justify-between"><p className="text-sm text-slate-500">Page {page} of {totalPages}</p><div className="flex gap-2"><button onClick={() => setPage(page - 1)} disabled={page <= 1} className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-sm text-slate-400 border border-slate-700 hover:bg-slate-800 disabled:opacity-40"><ChevronLeft className="w-4 h-4" />Prev</button><button onClick={() => setPage(page + 1)} disabled={page >= totalPages} className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-sm text-slate-400 border border-slate-700 hover:bg-slate-800 disabled:opacity-40">Next<ChevronRight className="w-4 h-4" /></button></div></div>}
+        </>
+      )}
+    </div>
   );
 };
-
 export default ReportsMonitoring;

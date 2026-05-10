@@ -1,44 +1,214 @@
-import React from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { motion, useInView } from 'framer-motion';
 import Logo from '../components/Common/Logo';
+import {
+  Shield, Upload, Brain, Activity, Lock, Sparkles,
+  TrendingUp, ArrowRight, AlertTriangle, Heart,
+  ChevronRight, Check, FileText, Zap
+} from 'lucide-react';
 
+/* ─────────────── Animated Counter Hook ─────────────── */
+function useCountUp(end, duration = 1200, startOnView = true) {
+  const [count, setCount] = useState(0);
+  const ref = useRef(null);
+  const inView = useInView(ref, { once: true, margin: '-50px' });
+
+  useEffect(() => {
+    if (!startOnView || !inView) return;
+    let start = 0;
+    const step = end / (duration / 16);
+    const timer = setInterval(() => {
+      start += step;
+      if (start >= end) {
+        setCount(end);
+        clearInterval(timer);
+      } else {
+        setCount(Math.floor(start));
+      }
+    }, 16);
+    return () => clearInterval(timer);
+  }, [end, duration, inView, startOnView]);
+
+  return { count, ref };
+}
+
+/* ─────────────── Floating Risk Preview Card ─────────────── */
+const FloatingCard = ({ label, value, color, delay, className }) => (
+  <motion.div
+    initial={{ opacity: 0, y: 20, scale: 0.9 }}
+    animate={{ opacity: 1, y: 0, scale: 1 }}
+    transition={{ delay, duration: 0.6, ease: 'easeOut' }}
+    className={`absolute glass-card px-4 py-3 flex items-center gap-3 ${className}`}
+  >
+    <div className={`w-3 h-3 rounded-full ${color}`} />
+    <div>
+      <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">{label}</p>
+      <p className="text-sm font-bold text-slate-900 dark:text-white">{value}</p>
+    </div>
+  </motion.div>
+);
+
+/* ─────────────── Health Dashboard Mockup ─────────────── */
+const DashboardMockup = () => (
+  <div className="relative w-full max-w-md mx-auto">
+    {/* Main Card */}
+    <motion.div
+      initial={{ opacity: 0, y: 30 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.8, ease: 'easeOut' }}
+      className="glass-card p-6 space-y-5 shadow-2xl"
+    >
+      <div className="flex items-center justify-between">
+        <div>
+          <p className="text-xs text-slate-500 font-medium">Overall Health Score</p>
+          <p className="text-3xl font-display font-extrabold text-slate-900 dark:text-white">87<span className="text-lg text-blue-500">/100</span></p>
+        </div>
+        <div className="w-14 h-14 rounded-2xl bg-brand-gradient flex items-center justify-center shadow-lg shadow-blue-500/30">
+          <Heart className="w-7 h-7 text-white" />
+        </div>
+      </div>
+
+      {/* Mini Chart Lines */}
+      <div className="h-24 flex items-end gap-1.5">
+        {[40, 55, 45, 65, 50, 72, 60, 80, 68, 75, 82, 87].map((h, i) => (
+          <motion.div
+            key={i}
+            initial={{ height: 0 }}
+            animate={{ height: `${h}%` }}
+            transition={{ delay: 0.8 + i * 0.05, duration: 0.5, ease: 'easeOut' }}
+            className={`flex-1 rounded-t-md ${i >= 10 ? 'bg-gradient-to-t from-blue-500 to-blue-400' :
+              i >= 8 ? 'bg-gradient-to-t from-blue-400 to-blue-300' :
+                'bg-blue-200/60 dark:bg-blue-500/20'
+              }`}
+          />
+        ))}
+      </div>
+
+      {/* Mini Risk Row */}
+      <div className="flex gap-2">
+        {[
+          { label: 'Diabetes', level: 'Low', color: 'bg-green-500' },
+          { label: 'Heart', level: 'Medium', color: 'bg-amber-500' },
+          { label: 'BP', level: 'Low', color: 'bg-green-500' },
+        ].map((item, i) => (
+          <div key={i} className="flex-1 bg-slate-50 dark:bg-slate-800/50 rounded-xl px-3 py-2.5 text-center">
+            <p className="text-[10px] text-slate-500 mb-1">{item.label}</p>
+            <div className="flex items-center justify-center gap-1.5">
+              <div className={`w-2 h-2 rounded-full ${item.color}`} />
+              <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">{item.level}</span>
+            </div>
+          </div>
+        ))}
+      </div>
+    </motion.div>
+
+    {/* Floating Previews */}
+    <FloatingCard
+      label="Glucose Level" value="98 mg/dL"
+      color="bg-green-500" delay={1.2}
+      className="-top-4 -left-8 z-10 shadow-lg"
+    />
+    <FloatingCard
+      label="HbA1c" value="5.4%"
+      color="bg-green-500" delay={1.4}
+      className="-bottom-2 -right-6 z-10 shadow-lg"
+    />
+    <FloatingCard
+      label="Cholesterol" value="210 mg/dL"
+      color="bg-amber-500" delay={1.6}
+      className="top-1/3 -right-12 z-10 shadow-lg"
+    />
+  </div>
+);
+
+/* ─────────────── Step Card ─────────────── */
+const StepCard = ({ number, icon: Icon, title, description, delay }) => (
+  <motion.div
+    initial={{ opacity: 0, y: 24 }}
+    whileInView={{ opacity: 1, y: 0 }}
+    viewport={{ once: true, margin: '-40px' }}
+    transition={{ delay, duration: 0.5 }}
+    className="relative glass-card-hover p-6 text-center group"
+  >
+    <div className="w-12 h-12 rounded-2xl bg-brand-gradient flex items-center justify-center mx-auto mb-4 shadow-lg shadow-blue-500/20 group-hover:shadow-blue-500/40 transition-shadow">
+      <Icon className="w-6 h-6 text-white" />
+    </div>
+    <div className="absolute -top-3 -left-3 w-8 h-8 rounded-full bg-white dark:bg-slate-800 border-2 border-blue-500 flex items-center justify-center text-xs font-bold text-blue-600 shadow-md">
+      {number}
+    </div>
+    <h3 className="text-lg font-display font-bold text-slate-900 dark:text-white mb-2">{title}</h3>
+    <p className="text-sm text-slate-500 dark:text-slate-400 leading-relaxed">{description}</p>
+  </motion.div>
+);
+
+/* ─────────────── Bento Benefit Card ─────────────── */
+const BentoCard = ({ icon: Icon, title, description, className, children, delay }) => (
+  <motion.div
+    initial={{ opacity: 0, y: 24 }}
+    whileInView={{ opacity: 1, y: 0 }}
+    viewport={{ once: true, margin: '-40px' }}
+    transition={{ delay, duration: 0.5 }}
+    className={`glass-card-hover p-6 overflow-hidden relative group ${className}`}
+  >
+    <div className="relative z-10">
+      <div className="w-11 h-11 rounded-xl bg-blue-500/10 dark:bg-blue-500/20 flex items-center justify-center mb-4">
+        <Icon className="w-5 h-5 text-blue-600 dark:text-blue-400" />
+      </div>
+      <h3 className="text-lg font-display font-bold text-slate-900 dark:text-white mb-2">{title}</h3>
+      <p className="text-sm text-slate-500 dark:text-slate-400 leading-relaxed">{description}</p>
+    </div>
+    {children}
+  </motion.div>
+);
+
+/* ─────────────── Stat Counter ─────────────── */
+const StatCounter = ({ label, end, suffix, decimal }) => {
+  const { count, ref } = useCountUp(end, 1500);
+  return (
+    <div ref={ref} className="text-center">
+      <p className="text-3xl sm:text-4xl font-display font-extrabold text-slate-900 dark:text-white">
+        {decimal ? count.toFixed(1) : count.toLocaleString()}{suffix}
+      </p>
+      <p className="text-sm text-slate-500 dark:text-slate-400 font-medium mt-1">{label}</p>
+    </div>
+  );
+};
+
+/* ═════════════════════════════════════
+   MAIN LANDING PAGE COMPONENT
+   ═════════════════════════════════════ */
 function Home() {
   const navigate = useNavigate();
   const isAuthenticated = !!localStorage.getItem('authToken');
 
+  const stats = [
+    { label: 'Reports Analyzed', end: 12400, suffix: '+' },
+    { label: 'AI Accuracy', end: 95.3, suffix: '%', decimal: true },
+    { label: 'Users Protected', end: 6800, suffix: '+' },
+  ];
+
   return (
-    <div className="bg-white min-h-screen">
-      {/* Navigation */}
-      <nav className="bg-gradient-to-r from-sky-700 to-sky-800 shadow-lg sticky top-0 z-50">
-        <div className="max-w-7xl mx-auto px-4 py-4 flex justify-between items-center">
-          <div className="hover:opacity-90 transition-opacity cursor-pointer" onClick={() => navigate('/')}>
-            <Logo 
-              className="w-10 h-10" 
-              showText={true} 
-              textClassName="text-2xl font-bold text-white"
-            />
+    <div className="min-h-screen bg-surface-light dark:bg-surface-dark overflow-hidden">
+      {/* ═══════ NAVBAR ═══════ */}
+      <nav className="fixed top-0 inset-x-0 z-50 bg-white/70 dark:bg-slate-900/70 backdrop-blur-xl border-b border-slate-200/50 dark:border-slate-700/50">
+        <div className="section-container flex justify-between items-center h-16">
+          <div className="flex items-center gap-2.5 cursor-pointer" onClick={() => navigate('/')}>
+            <Logo />
           </div>
-          <div className="space-x-3">
+
+          <div className="flex items-center gap-3">
             {isAuthenticated ? (
-              <button
-                onClick={() => navigate('/dashboard')}
-                className="px-6 py-2.5 bg-white text-sky-700 rounded-xl font-semibold hover:bg-sky-50 transition-all shadow-lg"
-              >
-                Dashboard
+              <button onClick={() => navigate('/dashboard')} className="btn-primary text-sm">
+                Dashboard <ArrowRight className="w-4 h-4" />
               </button>
             ) : (
               <>
-                <button
-                  onClick={() => navigate('/login')}
-                  className="px-6 py-2.5 text-white hover:bg-white/10 rounded-xl font-medium transition-all"
-                >
-                  Login
+                <button onClick={() => navigate('/login')} className="btn-ghost text-sm hidden sm:inline-flex">
+                  Sign In
                 </button>
-                <button
-                  onClick={() => navigate('/signup')}
-                  className="px-6 py-2.5 bg-white text-sky-700 rounded-xl font-semibold hover:bg-sky-50 transition-all shadow-lg"
-                >
-                  Sign Up
+                <button onClick={() => navigate('/signup')} className="btn-primary text-sm">
+                  Get Started <ArrowRight className="w-4 h-4" />
                 </button>
               </>
             )}
@@ -46,238 +216,308 @@ function Home() {
         </div>
       </nav>
 
-      {/* Hero Section */}
-      <section className="py-24 bg-gradient-to-br from-sky-50 via-white to-blue-600 relative overflow-hidden">
-        <div className="absolute inset-0 bg-[url('data:image/svg+xml,%3Csvg%20width%3D%2260%22%20height%3D%2260%22%20viewBox%3D%220%200%2060%2060%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%3Cg%20fill%3D%22none%22%20fill-rule%3D%22evenodd%22%3E%3Cg%20fill%3D%22%2310b981%22%20fill-opacity%3D%220.05%22%3E%3Cpath%20d%3D%22M36%2034v-4h-2v4h-4v2h4v4h2v-4h4v-2h-4zm0-30V0h-2v4h-4v2h4v4h2V6h4V4h-4zM6%2034v-4H4v4H0v2h4v4h2v-4h4v-2H6zM6%204V0H4v4H0v2h4v4h2V6h4V4H6z%22%2F%3E%3C%2Fg%3E%3C%2Fg%3E%3C%2Fsvg%3E')] opacity-50"></div>
-        <div className="max-w-7xl mx-auto px-4 text-center relative">
-          <div className="inline-flex items-center gap-2 bg-sky-100 text-sky-700 px-4 py-2 rounded-full text-sm font-medium mb-6">
-            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
-            </svg>
-            AI-Powered Health Analysis
-          </div>
-          <h1 className="text-5xl md:text-6xl font-bold text-gray-900 mb-6 leading-tight">
-            Your Health, <span className="text-sky-600">Our Priority</span>
-          </h1>
-          <p className="text-xl text-gray-600 mb-8 max-w-2xl mx-auto leading-relaxed">
-            AI-powered preventive healthcare platform that helps you stay ahead of health risks with intelligent analysis and personalized insights
-          </p>
-          {!isAuthenticated && (
-            <div className="flex justify-center gap-4">
-              <button
-                onClick={() => navigate('/signup')}
-                className="px-8 py-4 bg-sky-600 text-white rounded-xl text-lg font-semibold hover:bg-sky-700 transition-all shadow-lg hover:shadow-xl transform hover:-translate-y-0.5"
+      {/* ═══════ HERO SECTION ═══════ */}
+      <section className="relative pt-32 pb-20 lg:pt-40 lg:pb-28 grain-overlay">
+        {/* Background Effects */}
+        <div className="bg-blob w-[500px] h-[500px] bg-blue-500/20 -top-32 -right-32" />
+        <div className="bg-blob w-[400px] h-[400px] bg-indigo-500/15 bottom-0 -left-24" />
+        <div className="bg-blob w-[300px] h-[300px] bg-sky-400/10 top-1/3 left-1/3" />
+
+        <div className="section-container relative z-10">
+          <div className="grid lg:grid-cols-2 gap-12 lg:gap-16 items-center">
+            {/* Left — Copy */}
+            <div className="max-w-xl">
+              <motion.div
+                initial={{ opacity: 0, y: 20 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.6 }}
               >
-                Get Started Free
-              </button>
-              <button
-                onClick={() => navigate('/login')}
-                className="px-8 py-4 bg-white text-sky-700 rounded-xl text-lg font-semibold hover:bg-sky-50 transition-all border-2 border-sky-200"
+                <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-blue-50 dark:bg-blue-500/10 border border-blue-200/60 dark:border-blue-500/20 text-blue-700 dark:text-blue-400 text-sm font-medium mb-6">
+                  <Zap className="w-4 h-4" />
+                  AI-Powered Health Intelligence
+                </div>
+              </motion.div>
+
+              <motion.h1
+                initial={{ opacity: 0, y: 20 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: 0.1, duration: 0.6 }}
+                className="text-4xl sm:text-5xl lg:text-[3.5rem] font-display font-extrabold leading-[1.1] mb-6"
               >
-                Sign In
-              </button>
+                Detect Risk.{' '}
+                <span className="gradient-text">Before It Becomes Reality.</span>
+              </motion.h1>
+
+              <motion.p
+                initial={{ opacity: 0, y: 20 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: 0.2, duration: 0.6 }}
+                className="text-lg text-slate-600 dark:text-slate-400 leading-relaxed mb-8 text-balance"
+              >
+                Upload your medical reports. Our AI reads between the lines — predicting
+                diabetes, heart disease, and hypertension risk before symptoms appear.
+              </motion.p>
+
+              <motion.div
+                initial={{ opacity: 0, y: 20 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: 0.3, duration: 0.6 }}
+                className="flex flex-wrap gap-4"
+              >
+                {!isAuthenticated && (
+                  <>
+                    <button onClick={() => navigate('/signup')} className="btn-primary text-base px-8 py-4">
+                      Get Started Free
+                      <ArrowRight className="w-5 h-5" />
+                    </button>
+                    <button onClick={() => {
+                      document.getElementById('how-it-works')?.scrollIntoView({ behavior: 'smooth' });
+                    }} className="btn-ghost text-base px-8 py-4">
+                      See How It Works
+                      <ChevronRight className="w-5 h-5" />
+                    </button>
+                  </>
+                )}
+                {isAuthenticated && (
+                  <button onClick={() => navigate('/dashboard')} className="btn-primary text-base px-8 py-4">
+                    Go to Dashboard
+                    <ArrowRight className="w-5 h-5" />
+                  </button>
+                )}
+              </motion.div>
             </div>
-          )}
-          
-          {/* Stats */}
-          <div className="mt-16 grid grid-cols-1 md:grid-cols-3 gap-8">
-            <div className="bg-white/80 backdrop-blur-sm rounded-2xl p-6 shadow-lg border border-sky-100">
-              <div className="text-4xl font-bold text-sky-600 mb-2">10K+</div>
-              <div className="text-gray-600">Reports Analyzed</div>
-            </div>
-            <div className="bg-white/80 backdrop-blur-sm rounded-2xl p-6 shadow-lg border border-sky-100">
-              <div className="text-4xl font-bold text-sky-600 mb-2">95%</div>
-              <div className="text-gray-600">Accuracy Rate</div>
-            </div>
-            <div className="bg-white/80 backdrop-blur-sm rounded-2xl p-6 shadow-lg border border-sky-100">
-              <div className="text-4xl font-bold text-sky-600 mb-2">5K+</div>
-              <div className="text-gray-600">Happy Users</div>
+
+            {/* Right — Dashboard Mockup */}
+            <div className="hidden lg:block">
+              <DashboardMockup />
             </div>
           </div>
         </div>
       </section>
 
-      {/* Features Section */}
-      <section className="py-20 bg-white">
-        <div className="max-w-7xl mx-auto px-4">
-          <div className="text-center mb-16">
-            <h2 className="text-4xl font-bold text-gray-900 mb-4">How It Works</h2>
-            <p className="text-gray-600 text-lg max-w-2xl mx-auto">Simple three-step process to take control of your health</p>
-          </div>
-          
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
-            {/* Feature 1 */}
-            <div className="text-center p-8 bg-gradient-to-br from-sky-50 to-blue-50 rounded-2xl border border-sky-100 hover:shadow-xl transition-all">
-              <div className="w-20 h-20 bg-sky-600 text-white rounded-2xl flex items-center justify-center mx-auto mb-6 shadow-lg">
-                <svg className="w-10 h-10" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
-                </svg>
-              </div>
-              <h3 className="text-xl font-bold mb-4 text-gray-900">Upload Reports</h3>
-              <p className="text-gray-600 leading-relaxed">
-                Simply upload your medical reports in PDF format. Our system securely stores and processes your data.
-              </p>
-            </div>
-
-            {/* Feature 2 */}
-            <div className="text-center p-8 bg-gradient-to-br from-blue-50 to-cyan-50 rounded-2xl border border-blue-100 hover:shadow-xl transition-all">
-              <div className="w-20 h-20 bg-blue-600 text-white rounded-2xl flex items-center justify-center mx-auto mb-6 shadow-lg">
-                <svg className="w-10 h-10" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
-                </svg>
-              </div>
-              <h3 className="text-xl font-bold mb-4 text-gray-900">AI Analysis</h3>
-              <p className="text-gray-600 leading-relaxed">
-                Our advanced ML models analyze your reports to identify health risk patterns and trends.
-              </p>
-            </div>
-
-            {/* Feature 3 */}
-            <div className="text-center p-8 bg-gradient-to-br from-cyan-50 to-sky-50 rounded-2xl border border-cyan-100 hover:shadow-xl transition-all">
-              <div className="w-20 h-20 bg-cyan-600 text-white rounded-2xl flex items-center justify-center mx-auto mb-6 shadow-lg">
-                <svg className="w-10 h-10" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
-                </svg>
-              </div>
-              <h3 className="text-xl font-bold mb-4 text-gray-900">Get Insights</h3>
-              <p className="text-gray-600 leading-relaxed">
-                Receive personalized preventive suggestions and track your health trends over time.
-              </p>
-            </div>
+      {/* ═══════ STATS BAR ═══════ */}
+      <section className="py-12 border-y border-slate-200/60 dark:border-slate-700/30 bg-white/50 dark:bg-slate-900/30 backdrop-blur-sm">
+        <div className="section-container">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-8">
+            {stats.map((stat, i) => (
+              <StatCounter key={i} {...stat} />
+            ))}
           </div>
         </div>
       </section>
 
-      {/* Benefits Section */}
-      <section className="py-20 bg-gradient-to-br from-gray-50 to-sky-50/30">
-        <div className="max-w-7xl mx-auto px-4">
-          <div className="text-center mb-16">
-            <h2 className="text-4xl font-bold text-gray-900 mb-4">Why Choose EarlyCare</h2>
-            <p className="text-gray-600 text-lg max-w-2xl mx-auto">Empowering you with intelligent health insights</p>
-          </div>
-          
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-            <div className="flex gap-4 p-6 bg-white rounded-2xl shadow-lg border border-gray-100 hover:shadow-xl transition-all">
-              <div className="flex-shrink-0">
-                <div className="flex items-center justify-center h-14 w-14 rounded-xl bg-sky-600 text-white shadow-lg">
-                  <svg className="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-                  </svg>
-                </div>
-              </div>
-              <div>
-                <h3 className="text-lg font-bold text-gray-900 mb-2">Early Detection</h3>
-                <p className="text-gray-600">
-                  Identify health risks before they become serious conditions with predictive analysis
-                </p>
-              </div>
-            </div>
+      {/* ═══════ HOW IT WORKS ═══════ */}
+      <section id="how-it-works" className="py-24 relative">
+        <div className="section-container">
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true }}
+            className="text-center mb-16"
+          >
+            <p className="text-sm font-semibold text-blue-600 dark:text-blue-400 mb-3 tracking-wide uppercase">How It Works</p>
+            <h2 className="text-3xl sm:text-4xl font-display font-extrabold mb-4">Three Simple Steps</h2>
+            <p className="text-slate-500 dark:text-slate-400 max-w-lg mx-auto">
+              From report upload to actionable insights in under a minute
+            </p>
+          </motion.div>
 
-            <div className="flex gap-4 p-6 bg-white rounded-2xl shadow-lg border border-gray-100 hover:shadow-xl transition-all">
-              <div className="flex-shrink-0">
-                <div className="flex items-center justify-center h-14 w-14 rounded-xl bg-blue-600 text-white shadow-lg">
-                  <svg className="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
-                  </svg>
-                </div>
-              </div>
-              <div>
-                <h3 className="text-lg font-bold text-gray-900 mb-2">Privacy First</h3>
-                <p className="text-gray-600">
-                  Your medical data is encrypted and kept confidential with enterprise-grade security
-                </p>
-              </div>
-            </div>
+          <div className="grid md:grid-cols-3 gap-8 relative">
+            {/* Connector Lines */}
+            <div className="hidden md:block absolute top-1/2 left-0 right-0 h-0.5 bg-gradient-to-r from-transparent via-blue-300/40 to-transparent -translate-y-1/2 z-0" />
 
-            <div className="flex gap-4 p-6 bg-white rounded-2xl shadow-lg border border-gray-100 hover:shadow-xl transition-all">
-              <div className="flex-shrink-0">
-                <div className="flex items-center justify-center h-14 w-14 rounded-xl bg-cyan-600 text-white shadow-lg">
-                  <svg className="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z" />
-                  </svg>
-                </div>
-              </div>
-              <div>
-                <h3 className="text-lg font-bold text-gray-900 mb-2">Actionable Insights</h3>
-                <p className="text-gray-600">
-                  Get personalized preventive suggestions based on your unique health data
-                </p>
-              </div>
-            </div>
-
-            <div className="flex gap-4 p-6 bg-white rounded-2xl shadow-lg border border-gray-100 hover:shadow-xl transition-all">
-              <div className="flex-shrink-0">
-                <div className="flex items-center justify-center h-14 w-14 rounded-xl bg-sky-600 text-white shadow-lg">
-                  <svg className="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 12l3-3 3 3 4-4M8 21l4-4 4 4M3 4h18M4 4h16v12a1 1 0 01-1 1H5a1 1 0 01-1-1V4z" />
-                  </svg>
-                </div>
-              </div>
-              <div>
-                <h3 className="text-lg font-bold text-gray-900 mb-2">Track Progress</h3>
-                <p className="text-gray-600">
-                  Monitor your health metrics over time with beautiful visual analytics
-                </p>
-              </div>
-            </div>
+            <StepCard
+              number={1} icon={Upload}
+              title="Upload Report"
+              description="Simply upload your medical lab reports in PDF format. We support all standard blood tests."
+              delay={0.1}
+            />
+            <StepCard
+              number={2} icon={Brain}
+              title="AI Analysis"
+              description="Our NLP engine extracts parameters and ML models predict risks for 4 major diseases."
+              delay={0.2}
+            />
+            <StepCard
+              number={3} icon={Shield}
+              title="Get Insights"
+              description="Receive risk scores, preventive suggestions, and track your health trends over time."
+              delay={0.3}
+            />
           </div>
         </div>
       </section>
 
-      {/* Disclaimer Section */}
-      <section className="py-12 bg-amber-50 border-y-4 border-amber-400">
-        <div className="max-w-7xl mx-auto px-4">
-          <div className="flex items-start gap-4">
-            <div className="flex-shrink-0">
-              <svg className="w-8 h-8 text-amber-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-              </svg>
+      {/* ═══════ BENEFITS BENTO GRID ═══════ */}
+      <section className="py-24 relative">
+        <div className="bg-blob w-[400px] h-[400px] bg-indigo-400/10 -top-20 right-0" />
+        <div className="section-container">
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true }}
+            className="text-center mb-16"
+          >
+            <p className="text-sm font-semibold text-blue-600 dark:text-blue-400 mb-3 tracking-wide uppercase">
+              Why EarlyCare
+            </p>
+            <h2 className="text-3xl sm:text-4xl font-display font-extrabold mb-4">
+              Built for Confidence
+            </h2>
+            <p className="text-slate-500 dark:text-slate-400 max-w-lg mx-auto">
+              Every feature designed to give you clarity and control over your health
+            </p>
+          </motion.div>
+
+          <div className="grid md:grid-cols-2 gap-5">
+            <BentoCard
+              icon={Activity} title="Early Detection"
+              description="Identify health risks before they become serious conditions. Our AI catches patterns that routine checkups often miss."
+              className="md:row-span-1" delay={0.1}
+            >
+              {/* EKG Mini Animation */}
+              <div className="mt-4 h-12 flex items-center gap-0.5 opacity-30">
+                {[...Array(30)].map((_, i) => (
+                  <div
+                    key={i}
+                    className="flex-1 bg-blue-500 rounded-full transition-all"
+                    style={{ height: `${Math.abs(Math.sin(i * 0.8)) * 100}%`, minHeight: '2px' }}
+                  />
+                ))}
+              </div>
+            </BentoCard>
+
+            <BentoCard
+              icon={Lock} title="Privacy First"
+              description="Your medical data is encrypted end-to-end. Administrators can never access raw health data — only anonymized statistics."
+              delay={0.2}
+            />
+
+            <BentoCard
+              icon={Sparkles} title="Actionable Insights"
+              description="Don't just see numbers — get personalized, disease-specific preventive recommendations you can act on today."
+              delay={0.3}
+            />
+
+            <BentoCard
+              icon={TrendingUp} title="Track Progress"
+              description="Compare reports over time, visualize trends, and see exactly how your lifestyle changes are impacting your health markers."
+              delay={0.4}
+            >
+              {/* Mini Chart */}
+              <div className="mt-4 flex items-end gap-1 h-10 opacity-30">
+                {[30, 45, 38, 55, 42, 60, 52, 70, 65, 80].map((h, i) => (
+                  <div key={i} className="flex-1 bg-green-500 rounded-t" style={{ height: `${h}%` }} />
+                ))}
+              </div>
+            </BentoCard>
+          </div>
+        </div>
+      </section>
+
+      {/* ═══════ DISEASES WE PREDICT ═══════ */}
+      <section className="py-24 bg-white/50 dark:bg-slate-900/30 border-y border-slate-200/60 dark:border-slate-700/30">
+        <div className="section-container">
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true }}
+            className="text-center mb-16"
+          >
+            <p className="text-sm font-semibold text-blue-600 dark:text-blue-400 mb-3 tracking-wide uppercase">
+              Disease Prediction
+            </p>
+            <h2 className="text-3xl sm:text-4xl font-display font-extrabold mb-4">
+              Powered by Precision AI
+            </h2>
+            <p className="text-slate-500 dark:text-slate-400 max-w-lg mx-auto">
+              Trained on thousands of clinical records with 95%+ accuracy
+            </p>
+          </motion.div>
+
+          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-5">
+            {[
+              { icon: '🩺', name: 'Diabetes', accuracy: '99.5%', color: 'from-sky-500 to-cyan-500' },
+              { icon: '❤️', name: 'Heart Disease', accuracy: '99.8%', color: 'from-red-500 to-rose-500' },
+              { icon: '🩸', name: 'Hypertension', accuracy: '99.8%', color: 'from-violet-500 to-purple-500' },
+              { icon: '⚗️', name: 'Cholesterol', accuracy: '98.2%', color: 'from-amber-500 to-orange-500' },
+            ].map((disease, i) => (
+              <motion.div
+                key={i}
+                initial={{ opacity: 0, y: 24 }}
+                whileInView={{ opacity: 1, y: 0 }}
+                viewport={{ once: true }}
+                transition={{ delay: i * 0.1, duration: 0.5 }}
+                className="glass-card-hover p-6 text-center"
+              >
+                <div className="text-4xl mb-4">{disease.icon}</div>
+                <h3 className="font-display font-bold text-slate-900 dark:text-white mb-2">{disease.name}</h3>
+                <div className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-gradient-to-r ${disease.color} text-white text-xs font-semibold`}>
+                  <Check className="w-3 h-3" />
+                  {disease.accuracy} accuracy
+                </div>
+              </motion.div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* ═══════ MEDICAL DISCLAIMER ═══════ */}
+      <section className="py-6">
+        <div className="section-container">
+          <div className="bg-amber-50/80 dark:bg-amber-500/5 backdrop-blur-sm border border-amber-200/60 dark:border-amber-500/20 rounded-2xl px-6 py-5 flex items-start gap-4">
+            <div className="w-10 h-10 rounded-xl bg-amber-100 dark:bg-amber-500/10 flex items-center justify-center flex-shrink-0">
+              <AlertTriangle className="w-5 h-5 text-amber-600 dark:text-amber-400" />
             </div>
             <div>
-              <h3 className="text-xl font-bold text-gray-900 mb-2">Important Medical Disclaimer</h3>
-              <p className="text-gray-700 leading-relaxed">
-                EarlyCare is designed for <strong>preventive health monitoring only</strong>. It does NOT provide medical diagnosis, 
-                treatment recommendations, or medication advice. All analysis is for informational purposes only. 
-                Please consult qualified healthcare professionals for medical decisions and diagnosis.
+              <h4 className="font-display font-bold text-slate-900 dark:text-white text-sm mb-1">Medical Disclaimer</h4>
+              <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+                EarlyCare is a preventive monitoring tool, not a diagnostic service. All analysis is for informational purposes only.
+                Always consult a qualified physician for medical decisions and diagnosis.
               </p>
             </div>
           </div>
         </div>
       </section>
 
-      {/* CTA Section */}
-      <section className="py-20 bg-gradient-to-r from-sky-600 via-sky-700 to-blue-600 relative overflow-hidden">
-        <div className="absolute inset-0 bg-[url('data:image/svg+xml,%3Csvg%20width%3D%2260%22%20height%3D%2260%22%20viewBox%3D%220%200%2060%2060%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%3Cg%20fill%3D%22none%22%20fill-rule%3D%22evenodd%22%3E%3Cg%20fill%3D%22%23ffffff%22%20fill-opacity%3D%220.05%22%3E%3Cpath%20d%3D%22M36%2034v-4h-2v4h-4v2h4v4h2v-4h4v-2h-4zm0-30V0h-2v4h-4v2h4v4h2V6h4V4h-4zM6%2034v-4H4v4H0v2h4v4h2v-4h4v-2H6zM6%204V0H4v4H0v2h4v4h2V6h4V4H6z%22%2F%3E%3C%2Fg%3E%3C%2Fg%3E%3C%2Fsvg%3E')] opacity-30"></div>
-        <div className="max-w-7xl mx-auto px-4 text-center relative">
-          <h2 className="text-4xl font-bold text-white mb-6">
-            Start Your Health Journey Today
-          </h2>
-          <p className="text-sky-100 text-lg mb-8 max-w-2xl mx-auto">
-            Join thousands of users who are taking control of their health with intelligent AI-powered insights
-          </p>
-          {!isAuthenticated && (
-            <button
-              onClick={() => navigate('/signup')}
-              className="px-10 py-4 bg-white text-sky-700 rounded-xl text-lg font-bold hover:bg-sky-50 transition-all shadow-xl transform hover:-translate-y-0.5"
-            >
-              Sign Up Now — It's Free
-            </button>
-          )}
-        </div>
-      </section>
+      {/* ═══════ CTA ═══════ */}
+      {!isAuthenticated && (
+        <section className="py-24 relative overflow-hidden grain-overlay">
+          <div className="absolute inset-0 bg-brand-gradient opacity-[0.06]" />
+          <div className="bg-blob w-[500px] h-[500px] bg-blue-500/20 -bottom-32 left-1/4" />
 
-      {/* Footer */}
-      <footer className="bg-gradient-to-br from-sky-900 via-sky-800 to-blue-900 text-white py-12">
-        <div className="max-w-7xl mx-auto px-4 text-center">
-          <div className="flex items-center justify-center gap-2 mb-4">
-            <div className="w-8 h-8 bg-white/10 rounded-lg flex items-center justify-center">
-              <svg className="w-5 h-5 text-sky-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
-              </svg>
-            </div>
-            <span className="font-bold text-xl">EarlyCare</span>
+          <div className="section-container relative z-10 text-center">
+            <motion.div
+              initial={{ opacity: 0, y: 20 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: true }}
+            >
+              <h2 className="text-3xl sm:text-4xl font-display font-extrabold mb-4">
+                Start Protecting Your Health Today
+              </h2>
+              <p className="text-slate-500 dark:text-slate-400 max-w-md mx-auto mb-8">
+                Join thousands of users who are taking proactive control of their health with AI.
+              </p>
+              <button onClick={() => navigate('/signup')} className="btn-primary text-base px-10 py-4">
+                Create Free Account
+                <ArrowRight className="w-5 h-5" />
+              </button>
+            </motion.div>
           </div>
-          <p className="text-sky-200/70">&copy; 2024 EarlyCare. All rights reserved. Made with ❤️ for your health.</p>
+        </section>
+      )}
+
+      {/* ═══════ FOOTER ═══════ */}
+      <footer className="py-10 border-t border-slate-200/60 dark:border-slate-700/30">
+        <div className="section-container">
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
+            <div className="flex items-center gap-2.5">
+              <Logo className="w-8 h-8" textClassName="text-base text-slate-900 dark:text-white" />
+            </div>
+            <p className="text-sm text-slate-400">
+              © 2026 EarlyCare. All rights reserved. Made with ♥ for better health.
+            </p>
+          </div>
         </div>
       </footer>
     </div>
@@ -285,5 +525,3 @@ function Home() {
 }
 
 export default Home;
-
-

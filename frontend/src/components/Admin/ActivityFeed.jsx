@@ -41,7 +41,7 @@ const getActivityStyle = (type) => {
     },
     registration: {
       icon: UserPlusIcon,
-      color: 'bg-cyan-100 text-cyan-600',
+      color: 'bg-emerald-100 text-emerald-600',
       label: 'New Registration'
     },
     assessment: {

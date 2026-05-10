@@ -1,487 +1,805 @@
 /**
- * Admin Dashboard Page
- * ====================
- * Main admin dashboard displaying system overview and key metrics.
- * 
- * Features:
- * - System statistics cards
- * - User growth chart
- * - Disease frequency distribution
- * - Risk level distribution
- * - Recent activity feed
- * - Quick action buttons
- * - Real-time alerts widget
- * - Live system status
- * 
- * Data is refreshed on mount and can be manually refreshed.
+ * Admin Dashboard — Unified Slate Dark
+ * =====================================
+ * Main dashboard overview: stats cards, charts (Recharts), activity feed.
+ *
+ * API contract (Flask backend):
+ *   GET  /api/admin/dashboard         → { data: { metrics, risk_distribution, user_growth, upload_trend, disease_frequency, recent_activities, last_updated } }
+ *   POST /api/admin/dashboard/refresh → refreshes cached metrics, then we re-fetch GET
+ *
+ * Every chart guards against empty / zero data so the UI never crashes.
  */
 
-import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
-  UsersIcon,
-  DocumentTextIcon,
-  ChartBarIcon,
-  ArrowPathIcon,
-  ExclamationTriangleIcon,
-  CheckCircleIcon,
-  ClockIcon,
-  ArrowTrendingUpIcon,
-  BellAlertIcon,
-  ShieldExclamationIcon,
-  ServerIcon,
-  CpuChipIcon,
-  CircleStackIcon,
-  ChartPieIcon,
-  ArrowTopRightOnSquareIcon,
-  EyeIcon
-} from '@heroicons/react/24/outline';
-
-// Import admin components
-import AdminLayout from '../../components/Admin/AdminLayout';
-import StatsCard from '../../components/Admin/StatsCard';
-import ActivityFeed from '../../components/Admin/ActivityFeed';
-import { DonutChart, BarChart, SimpleLineChart, ProgressRing } from '../../components/Admin/ChartComponents';
-
-// Import admin API
+  Users,
+  FileBarChart,
+  AlertTriangle,
+  BrainCircuit,
+  RefreshCw,
+  TrendingUp,
+  Activity,
+  Clock,
+  CheckCircle,
+  XCircle,
+  ArrowUpRight,
+  ArrowDownRight,
+  Loader2,
+} from 'lucide-react';
+import {
+  LineChart,
+  Line,
+  BarChart,
+  Bar,
+  PieChart,
+  Pie,
+  Cell,
+  XAxis,
+  YAxis,
+  Tooltip,
+  ResponsiveContainer,
+  CartesianGrid,
+  Legend,
+  Area,
+  AreaChart,
+} from 'recharts';
 import { getDashboard, refreshDashboard } from '../../services/adminApi';
+import { showToast } from '../../utils/toast';
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   UTILITIES
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/** Format a number with commas (1234 → "1,234"). Null / undefined → "—". */
+const fmt = (n) => {
+  if (n == null || n === '' || (typeof n === 'number' && isNaN(n))) return '—';
+  return Number(n).toLocaleString('en-US');
+};
+
+/** Clamp percentage 0-100. */
+const pct = (v) => Math.min(100, Math.max(0, Number(v) || 0));
+
+/** Format a date string to "Jan 15, 2026, 3:45 PM". Returns "—" on bad input. */
+const fmtDate = (d) => {
+  if (!d) return '—';
+  try {
+    return new Date(d).toLocaleDateString('en-US', {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+    });
+  } catch {
+    return '—';
+  }
+};
+
+/** Relative-time string: "just now", "5 minutes ago", "2 hours ago", "yesterday", etc. */
+const timeAgo = (ts) => {
+  if (!ts) return '—';
+  try {
+    const now = Date.now();
+    const then = new Date(ts).getTime();
+    if (isNaN(then)) return '—';
+    const diffSec = Math.max(0, Math.floor((now - then) / 1000));
+    if (diffSec < 30) return 'just now';
+    if (diffSec < 60) return `${diffSec} seconds ago`;
+    const mins = Math.floor(diffSec / 60);
+    if (mins === 1) return '1 minute ago';
+    if (mins < 60) return `${mins} minutes ago`;
+    const hrs = Math.floor(mins / 60);
+    if (hrs === 1) return '1 hour ago';
+    if (hrs < 24) return `${hrs} hours ago`;
+    const days = Math.floor(hrs / 24);
+    if (days === 1) return 'yesterday';
+    if (days < 30) return `${days} days ago`;
+    return fmtDate(ts);
+  } catch {
+    return '—';
+  }
+};
+
+/** Short date label for chart axes (e.g. "1/15" from "2026-01-15"). */
+const shortDate = (v) => {
+  try {
+    const d = new Date(v);
+    return `${d.getMonth() + 1}/${d.getDate()}`;
+  } catch {
+    return v;
+  }
+};
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   PALETTE
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+const C = {
+  blue: '#2cb97d',
+  cyan: '#1f8f5e',
+  green: '#22c55e',
+  amber: '#f59e0b',
+  red: '#ef4444',
+  violet: '#7aa98a',
+  dim: '#64748b',
+  muted: '#94a3b8',
+  grid: '#334155',
+  bg: '#1e293b',
+};
+
+const RISK_COLORS = { high: C.red, medium: C.amber, low: C.green };
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   SHARED MICRO-COMPONENTS
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/** Recharts tooltip wrapper. */
+const ChartTooltip = ({ active, payload, label }) => {
+  if (!active || !payload?.length) return null;
+  return (
+    <div className="bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs shadow-xl">
+      <p className="text-slate-300 font-medium mb-1">{label}</p>
+      {payload.map((p, i) => (
+        <p key={i} style={{ color: p.color || p.stroke || C.blue }} className="font-semibold">
+          {p.name}: {typeof p.value === 'number' ? p.value.toLocaleString() : p.value}
+        </p>
+      ))}
+    </div>
+  );
+};
+
+
+
+/** Loading skeleton block. */
+const Skeleton = ({ className = '' }) => (
+  <div className={`bg-slate-800 rounded-lg animate-pulse ${className}`} />
+);
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   STAT CARD
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+const StatCard = ({ label, value, sub, icon: Icon, accent, trend }) => (
+  <div className="bg-slate-800/50 border border-slate-700/50 rounded-2xl p-5 hover:border-slate-600 transition-colors group">
+    <div className="flex items-start justify-between">
+      <div className="min-w-0">
+        <p className="text-xs uppercase tracking-wider text-slate-500 font-medium">{label}</p>
+        <p className="text-2xl font-bold text-white mt-1 tabular-nums">{value}</p>
+        {sub && (
+          <p className="text-xs text-slate-500 mt-1 flex items-center gap-1">
+            {trend === 'up' && <ArrowUpRight className="w-3 h-3 text-emerald-400" />}
+            {trend === 'down' && <ArrowDownRight className="w-3 h-3 text-red-400" />}
+            {sub}
+          </p>
+        )}
+      </div>
+      <div className="p-3 rounded-xl shrink-0" style={{ backgroundColor: `${accent}15` }}>
+        <Icon className="w-5 h-5" style={{ color: accent }} />
+      </div>
+    </div>
+  </div>
+);
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   ACTIVITY FEED ITEM
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+const activityMeta = (type) => {
+  const t = (type || '').toLowerCase();
+  if (t.includes('login')) return { color: 'text-[#1f8f5e]', bg: 'bg-[#dff7e8]' };
+  if (t.includes('upload') || t.includes('report'))
+    return { color: 'text-[#2cb97d]', bg: 'bg-[#dff7e8]' };
+  if (t.includes('predict') || t.includes('risk'))
+    return { color: 'text-[#7aa98a]', bg: 'bg-[#dff7e8]' };
+  if (t.includes('register') || t.includes('signup') || t.includes('create'))
+    return { color: 'text-emerald-400', bg: 'bg-emerald-500/10' };
+  if (t.includes('delete') || t.includes('deactivat'))
+    return { color: 'text-red-400', bg: 'bg-red-500/10' };
+  if (t.includes('update') || t.includes('edit') || t.includes('status'))
+    return { color: 'text-amber-400', bg: 'bg-amber-500/10' };
+  return { color: 'text-slate-400', bg: 'bg-slate-500/10' };
+};
+
+const ActivityItem = ({ act }) => {
+  const meta = activityMeta(act.action || act.type);
+  return (
+    <div className="flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-slate-800/50 transition-colors">
+      <div className={`p-2 rounded-lg ${meta.bg} shrink-0`}>
+        <Activity className={`w-4 h-4 ${meta.color}`} />
+      </div>
+      <div className="flex-1 min-w-0">
+        <p className="text-sm text-white truncate">{act.description || act.action || '—'}</p>
+        <p className="text-xs text-slate-500 truncate">
+          {act.user_name || act.admin_name || act.user || 'System'}
+          {act.target_type ? ` · ${act.target_type}` : ''}
+        </p>
+      </div>
+      <span className="text-xs text-slate-500 shrink-0 whitespace-nowrap flex items-center gap-1">
+        <Clock className="w-3 h-3" />
+        {timeAgo(act.timestamp || act.created_at)}
+      </span>
+    </div>
+  );
+};
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   MAIN COMPONENT
+   ═══════════════════════════════════════════════════════════════════════════ */
 
 const AdminDashboard = () => {
-  // State management
+  /* ── State ── */
+  const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(null);
-  const [dashboardData, setDashboardData] = useState(null);
-
-  const navigate = useNavigate();
-
-  /**
-   * Fetch dashboard data on component mount
-   */
-  useEffect(() => {
-    fetchDashboardData();
-  }, []);
-
-  /**
-   * Fetch dashboard data from API
-   */
-  const fetchDashboardData = async () => {
+  /* ── Fetch dashboard (GET) ── */
+  const fetchDashboard = useCallback(async () => {
     try {
       setLoading(true);
       setError(null);
-      
-      const response = await getDashboard();
-      setDashboardData(response.data.data);
-      
-      console.log('Dashboard data loaded:', response.data.data);
+      const res = await getDashboard();
+      // Backend returns { message, data: { metrics, … } }
+      setData(res.data?.data || res.data || {});
     } catch (err) {
-      console.error('Failed to load dashboard:', err);
-      setError(err.response?.data?.error || 'Failed to load dashboard data');
+      const msg = err.response?.data?.error || err.message || 'Failed to load dashboard';
+      setError(msg);
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
-  /**
-   * Handle manual refresh
-   */
-  const handleRefresh = async () => {
+  /* ── Refresh dashboard (POST then re-fetch GET) ── */
+  const handleRefresh = useCallback(async () => {
     try {
       setRefreshing(true);
-      
-      const response = await refreshDashboard();
-      // Refetch full dashboard data after refresh
-      await fetchDashboardData();
-      
-      console.log('Dashboard refreshed');
+      setError(null);
+      await refreshDashboard(); // POST — force metric cache update
+      const res = await getDashboard(); // GET  — read fresh data
+      setData(res.data?.data || res.data || {});
+      showToast.success('Metrics refreshed', 'Dashboard data is up to date.');
     } catch (err) {
-      console.error('Failed to refresh:', err);
-      setError(err.response?.data?.error || 'Failed to refresh data');
+      const msg = err.response?.data?.error || err.message || 'Refresh failed';
+      setError(msg);
+      showToast.error('Refresh failed', msg);
     } finally {
       setRefreshing(false);
     }
-  };
+  }, []);
 
-  // Extract data from state
-  const metrics = dashboardData?.metrics || {};
-  const diseaseFrequency = dashboardData?.disease_frequency || [];
-  const riskDistribution = dashboardData?.risk_distribution || {};
-  const userGrowth = dashboardData?.user_growth || [];
-  const uploadTrend = dashboardData?.upload_trend || [];
-  const recentActivities = dashboardData?.recent_activities || [];
+  useEffect(() => {
+    fetchDashboard();
+  }, [fetchDashboard]);
 
-  // Prepare chart data
-  const riskChartData = [
-    { label: 'High Risk', value: riskDistribution.high || 0, color: '#ef4444' },
-    { label: 'Medium Risk', value: riskDistribution.medium || 0, color: '#f59e0b' },
-    { label: 'Low Risk', value: riskDistribution.low || 0, color: '#10b981' }
-  ];
+  /* ── Derived (memoised) ── */
+  const metrics = useMemo(() => data?.metrics || {}, [data]);
 
-  const diseaseChartData = diseaseFrequency.slice(0, 6).map((item, index) => ({
-    label: item._id || 'Unknown',
-    value: item.count,
-    color: ['#6366f1', '#8b5cf6', '#a855f7', '#d946ef', '#ec4899', '#f43f5e'][index % 6]
-  }));
+  const riskDist = useMemo(() => data?.risk_distribution || {}, [data]);
+  const riskChartData = useMemo(
+    () => [
+      { name: 'Critical', value: riskDist.Critical || 0, color: RISK_COLORS.high },
+      { name: 'High', value: riskDist.High || 0, color: RISK_COLORS.high },
+      { name: 'Moderate', value: riskDist.Moderate || 0, color: RISK_COLORS.medium },
+      { name: 'Mild', value: riskDist.Mild || 0, color: RISK_COLORS.medium },
+      { name: 'Low', value: riskDist.Low || 0, color: RISK_COLORS.low },
+    ],
+    [riskDist],
+  );
+  const totalRisk = useMemo(
+    () => riskChartData.reduce((s, d) => s + d.value, 0),
+    [riskChartData],
+  );
 
-  // Loading state
-  if (loading) {
+  const userGrowth = useMemo(
+    () =>
+      (data?.user_growth || []).map((d) => ({
+        date: d._id || d.date || '',
+        count: d.count ?? 0,
+      })),
+    [data],
+  );
+
+  const uploadTrend = useMemo(
+    () =>
+      (data?.upload_trend || []).map((d) => ({
+        date: d._id || d.date || '',
+        count: d.count ?? 0,
+      })),
+    [data],
+  );
+
+  const diseaseFreq = useMemo(
+    () =>
+      (data?.disease_frequency || []).map((d) => ({
+        name: (d._id || d.disease || d.name || 'Unknown')
+          .replace(/_/g, ' ')
+          .replace(/\b\w/g, (l) => l.toUpperCase()),
+        count: d.count ?? 0,
+      })),
+    [data],
+  );
+
+  const recentActivities = useMemo(() => data?.recent_activities || [], [data]);
+
+  /* ── Stat cards config ── */
+  const statCards = useMemo(
+    () => [
+      {
+        label: 'Total Users',
+        value: fmt(metrics.total_users),
+        sub: metrics.active_users != null ? `${fmt(metrics.active_users)} active` : null,
+        icon: Users,
+        accent: C.blue,
+        trend: 'up',
+      },
+      {
+        label: 'Reports Uploaded',
+        value: fmt(metrics.total_reports),
+        sub:
+          metrics.recent_uploads != null
+            ? `${fmt(metrics.recent_uploads)} this month`
+            : null,
+        icon: FileBarChart,
+        accent: C.cyan,
+        trend: 'up',
+      },
+      {
+        label: 'High Risk Alerts',
+        value: fmt(riskDist.high ?? 0),
+        sub:
+          totalRisk > 0
+            ? `${pct(((riskDist.high || 0) / totalRisk) * 100).toFixed(1)}% of predictions`
+            : null,
+        icon: AlertTriangle,
+        accent: C.red,
+        trend: riskDist.high > 0 ? 'up' : undefined,
+      },
+      {
+        label: 'Total Predictions',
+        value: fmt(metrics.total_predictions),
+        sub:
+          metrics.extraction_success_rate != null
+            ? `${pct(metrics.extraction_success_rate)}% extraction success`
+            : null,
+        icon: BrainCircuit,
+        accent: C.violet,
+      },
+    ],
+    [metrics, riskDist, totalRisk],
+  );
+
+  /* ══════════════════════════════════════════════════════════════
+     LOADING SKELETON
+     ══════════════════════════════════════════════════════════════ */
+  if (loading && !data) {
     return (
-      <AdminLayout>
-        <div className="flex items-center justify-center min-h-96">
-          <div className="text-center">
-            <ArrowPathIcon className="w-12 h-12 mx-auto text-emerald-500 animate-spin" />
-            <p className="mt-4 text-gray-600">Loading dashboard...</p>
+      <div className="space-y-6">
+        {/* Header skeleton */}
+        <div className="flex items-center justify-between">
+          <div>
+            <Skeleton className="h-7 w-48" />
+            <Skeleton className="h-4 w-64 mt-2" />
           </div>
+          <Skeleton className="h-10 w-28 rounded-xl" />
         </div>
-      </AdminLayout>
-    );
-  }
 
-  // Error state
-  if (error && !dashboardData) {
-    return (
-      <AdminLayout>
-        <div className="flex items-center justify-center min-h-96">
-          <div className="text-center">
-            <ExclamationTriangleIcon className="w-12 h-12 mx-auto text-red-500" />
-            <p className="mt-4 text-red-600">{error}</p>
-            <button
-              onClick={fetchDashboardData}
-              className="mt-4 px-4 py-2 bg-emerald-600 text-white rounded-md hover:bg-emerald-700"
+        {/* Stat cards skeleton */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+          {[1, 2, 3, 4].map((i) => (
+            <div
+              key={i}
+              className="bg-slate-800/50 border border-slate-700/50 rounded-2xl p-5 space-y-3"
             >
-              Try Again
-            </button>
-          </div>
+              <Skeleton className="h-4 w-24" />
+              <Skeleton className="h-8 w-20" />
+              <Skeleton className="h-3 w-32" />
+            </div>
+          ))}
         </div>
-      </AdminLayout>
+
+        {/* Chart skeletons */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <Skeleton className="h-80 rounded-2xl" />
+          <Skeleton className="h-80 rounded-2xl" />
+        </div>
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <Skeleton className="h-72 rounded-2xl" />
+          <Skeleton className="h-72 rounded-2xl" />
+        </div>
+        <Skeleton className="h-64 rounded-2xl" />
+      </div>
     );
   }
 
+  /* ══════════════════════════════════════════════════════════════
+     RENDER
+     ══════════════════════════════════════════════════════════════ */
   return (
-    <AdminLayout>
-      {/* Page header with refresh button */}
-      <div className="mb-6 flex items-center justify-between">
+    <div className="space-y-6">
+
+
+      {/* ── Header ── */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900">Dashboard Overview</h1>
-          <p className="text-sm text-gray-500 mt-1">
-            Last updated: {dashboardData?.last_updated ? new Date(dashboardData.last_updated).toLocaleString() : 'N/A'}
+          <h1 className="text-2xl font-display font-bold text-white">Dashboard</h1>
+          <p className="text-sm text-slate-400 mt-1">
+            Overview of platform activity and health metrics
+            {data?.last_updated && (
+              <span className="ml-2 text-slate-500">
+                · Updated {timeAgo(data.last_updated)}
+              </span>
+            )}
           </p>
         </div>
         <button
           onClick={handleRefresh}
           disabled={refreshing}
-          className="inline-flex items-center px-4 py-2 border border-emerald-300 rounded-lg shadow-sm text-sm font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-50 transition-colors"
+          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium
+                     text-slate-400 border border-slate-700 hover:bg-slate-800 hover:text-white
+                     transition-all disabled:opacity-50"
         >
-          <ArrowPathIcon className={`w-4 h-4 mr-2 ${refreshing ? 'animate-spin' : ''}`} />
-          Refresh
+          <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
+          {refreshing ? 'Refreshing…' : 'Refresh'}
         </button>
       </div>
 
-      {/* Error banner (non-blocking) */}
+      {/* ── Error banner ── */}
       {error && (
-        <div className="mb-6 bg-red-50 border border-red-200 rounded-lg p-4">
-          <div className="flex">
-            <ExclamationTriangleIcon className="h-5 w-5 text-red-400" />
-            <p className="ml-3 text-sm text-red-700">{error}</p>
+        <div className="bg-red-500/10 border border-red-500/20 rounded-xl p-4 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <XCircle className="w-5 h-5 text-red-400 shrink-0" />
+            <p className="text-sm text-red-400">{error}</p>
           </div>
+          <button
+            onClick={fetchDashboard}
+            className="px-3 py-1.5 text-xs font-medium rounded-lg bg-red-500/10 text-red-400
+                       border border-red-500/20 hover:bg-red-500/20 transition-colors shrink-0"
+          >
+            Retry
+          </button>
         </div>
       )}
 
-      {/* Stats Cards Row */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
-        <StatsCard
-          title="Total Users"
-          value={metrics.total_users || 0}
-          icon={UsersIcon}
-          iconColor="bg-emerald-500"
-          trend={metrics.recent_registrations ? `+${metrics.recent_registrations} this week` : null}
-          trendType="up"
-        />
-        <StatsCard
-          title="Active Users"
-          value={metrics.active_users || 0}
-          icon={CheckCircleIcon}
-          iconColor="bg-teal-500"
-          description="Users with active accounts"
-        />
-        <StatsCard
-          title="Total Reports"
-          value={metrics.total_reports || 0}
-          icon={DocumentTextIcon}
-          iconColor="bg-cyan-500"
-          trend={metrics.recent_uploads ? `+${metrics.recent_uploads} this week` : null}
-          trendType="up"
-        />
-        <StatsCard
-          title="Predictions Made"
-          value={metrics.total_predictions || 0}
-          icon={ChartBarIcon}
-          iconColor="bg-green-500"
-          description="Risk assessments performed"
-        />
+      {/* ═══════════════════════════════════════════════════════════
+         STAT CARDS
+         ═══════════════════════════════════════════════════════════ */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+        {statCards.map((c) => (
+          <StatCard key={c.label} {...c} />
+        ))}
       </div>
 
-      {/* Charts Row */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
-        {/* Risk Distribution Chart */}
-        <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6 hover:shadow-md transition-shadow">
-          <h3 className="text-lg font-semibold text-gray-900 mb-4">Risk Level Distribution</h3>
-          <DonutChart
-            data={riskChartData}
-            size={200}
-            centerValue={riskChartData.reduce((sum, d) => sum + d.value, 0)}
-            centerLabel="Total"
-          />
+      {/* ═══════════════════════════════════════════════════════════
+         ROW 1 — User Activity Trend + Risk Distribution
+         ═══════════════════════════════════════════════════════════ */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {/* ── User Activity Trend (AreaChart) ── */}
+        <div className="bg-slate-800/50 border border-slate-700/50 rounded-2xl p-6">
+          <h3 className="text-base font-semibold text-white mb-4 flex items-center gap-2">
+            <TrendingUp className="w-5 h-5 text-[#1f8f5e]" />
+            User Activity Trend
+          </h3>
+          {userGrowth.length > 0 ? (
+            <ResponsiveContainer width="100%" height={280}>
+              <AreaChart data={userGrowth}>
+                <defs>
+                  <linearGradient id="ugGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor={C.blue} stopOpacity={0.3} />
+                    <stop offset="100%" stopColor={C.blue} stopOpacity={0} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" stroke={C.grid} />
+                <XAxis
+                  dataKey="date"
+                  tick={{ fill: C.dim, fontSize: 11 }}
+                  axisLine={{ stroke: C.grid }}
+                  tickFormatter={shortDate}
+                />
+                <YAxis
+                  tick={{ fill: C.dim, fontSize: 11 }}
+                  axisLine={{ stroke: C.grid }}
+                  allowDecimals={false}
+                />
+                <Tooltip content={<ChartTooltip />} />
+                <Area
+                  type="monotone"
+                  dataKey="count"
+                  name="New Users"
+                  stroke={C.blue}
+                  fill="url(#ugGrad)"
+                  strokeWidth={2}
+                  dot={{ r: 3, fill: C.blue, strokeWidth: 0 }}
+                  activeDot={{ r: 5, fill: C.blue }}
+                />
+              </AreaChart>
+            </ResponsiveContainer>
+          ) : (
+            <div className="flex items-center justify-center h-[280px] text-slate-500 text-sm">
+              No user activity data available
+            </div>
+          )}
         </div>
 
-        {/* Disease Frequency Chart */}
-        <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6 hover:shadow-md transition-shadow">
-          <h3 className="text-lg font-semibold text-gray-900 mb-4">Most Analyzed Diseases</h3>
-          {diseaseChartData.length > 0 ? (
-            <BarChart
-              data={diseaseChartData}
-              orientation="horizontal"
-              height={200}
-            />
+        {/* ── Risk Distribution (PieChart) ── */}
+        <div className="bg-slate-800/50 border border-slate-700/50 rounded-2xl p-6">
+          <h3 className="text-base font-semibold text-white mb-4 flex items-center gap-2">
+            <AlertTriangle className="w-5 h-5 text-amber-400" />
+            Risk Distribution
+          </h3>
+          {totalRisk > 0 ? (
+            <>
+              <ResponsiveContainer width="100%" height={220}>
+                <PieChart>
+                  <Pie
+                    data={riskChartData}
+                    cx="50%"
+                    cy="50%"
+                    innerRadius={55}
+                    outerRadius={85}
+                    dataKey="value"
+                    paddingAngle={3}
+                  >
+                    {riskChartData.map((entry, idx) => (
+                      <Cell key={idx} fill={entry.color} stroke="#1e293b" strokeWidth={2} />
+                    ))}
+                  </Pie>
+                  <Tooltip content={<ChartTooltip />} />
+                </PieChart>
+              </ResponsiveContainer>
+
+              {/* Legend */}
+              <div className="flex justify-center gap-5 mt-3">
+                {riskChartData.map((r) => (
+                  <div key={r.name} className="flex items-center gap-2 text-xs text-slate-400">
+                    <span
+                      className="w-2.5 h-2.5 rounded-full"
+                      style={{ backgroundColor: r.color }}
+                    />
+                    <span>{r.name}</span>
+                    <span className="text-slate-500 font-bold tabular-nums">{fmt(r.value)}</span>
+                  </div>
+                ))}
+              </div>
+
+              {/* Proportional bar */}
+              <div className="mt-4 h-3 bg-slate-900 rounded-full overflow-hidden flex">
+                {riskChartData.map(
+                  (r) =>
+                    r.value > 0 && (
+                      <div
+                        key={r.name}
+                        className="h-full transition-all duration-500"
+                        style={{
+                          width: `${(r.value / totalRisk) * 100}%`,
+                          backgroundColor: r.color,
+                        }}
+                      />
+                    ),
+                )}
+              </div>
+            </>
           ) : (
-            <div className="flex items-center justify-center h-48 text-gray-400">
-              No disease data available
+            <div className="flex items-center justify-center h-[280px] text-slate-500 text-sm">
+              No risk data available
             </div>
           )}
         </div>
       </div>
 
-      {/* Trends Row */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
-        {/* User Growth Trend */}
-        <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6 hover:shadow-md transition-shadow">
-          <h3 className="text-lg font-semibold text-gray-900 mb-4">User Registrations (30 days)</h3>
-          <SimpleLineChart
-            data={userGrowth}
-            height={150}
-            color="#10b981"
-            label="Registrations"
-          />
+      {/* ═══════════════════════════════════════════════════════════
+         ROW 2 — Report Upload Trend + Predictions by Disease
+         ═══════════════════════════════════════════════════════════ */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {/* ── Upload Trend (BarChart) ── */}
+        <div className="bg-slate-800/50 border border-slate-700/50 rounded-2xl p-6">
+          <h3 className="text-base font-semibold text-white mb-4 flex items-center gap-2">
+            <FileBarChart className="w-5 h-5 text-[#2cb97d]" />
+            Report Upload Trend
+          </h3>
+          {uploadTrend.length > 0 ? (
+            <ResponsiveContainer width="100%" height={260}>
+              <BarChart data={uploadTrend}>
+                <CartesianGrid strokeDasharray="3 3" stroke={C.grid} />
+                <XAxis
+                  dataKey="date"
+                  tick={{ fill: C.dim, fontSize: 11 }}
+                  axisLine={{ stroke: C.grid }}
+                  tickFormatter={shortDate}
+                />
+                <YAxis
+                  tick={{ fill: C.dim, fontSize: 11 }}
+                  axisLine={{ stroke: C.grid }}
+                  allowDecimals={false}
+                />
+                <Tooltip content={<ChartTooltip />} />
+                <Bar
+                  dataKey="count"
+                  name="Uploads"
+                  fill={C.cyan}
+                  radius={[6, 6, 0, 0]}
+                  barSize={28}
+                />
+              </BarChart>
+            </ResponsiveContainer>
+          ) : (
+            <div className="flex items-center justify-center h-[260px] text-slate-500 text-sm">
+              No upload data available
+            </div>
+          )}
         </div>
 
-        {/* Upload Trend */}
-        <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6 hover:shadow-md transition-shadow">
-          <h3 className="text-lg font-semibold text-gray-900 mb-4">Report Uploads (30 days)</h3>
-          <SimpleLineChart
-            data={uploadTrend}
-            height={150}
-            color="#059669"
-            label="Uploads"
-          />
+        {/* ── Predictions by Disease (Horizontal BarChart) ── */}
+        <div className="bg-slate-800/50 border border-slate-700/50 rounded-2xl p-6">
+          <h3 className="text-base font-semibold text-white mb-4 flex items-center gap-2">
+            <BrainCircuit className="w-5 h-5 text-[#7aa98a]" />
+            Predictions by Disease
+          </h3>
+          {diseaseFreq.length > 0 ? (
+            <ResponsiveContainer width="100%" height={260}>
+              <BarChart data={diseaseFreq} layout="vertical">
+                <CartesianGrid strokeDasharray="3 3" stroke={C.grid} horizontal={false} />
+                <XAxis
+                  type="number"
+                  tick={{ fill: C.dim, fontSize: 11 }}
+                  axisLine={{ stroke: C.grid }}
+                  allowDecimals={false}
+                />
+                <YAxis
+                  type="category"
+                  dataKey="name"
+                  tick={{ fill: C.muted, fontSize: 12 }}
+                  axisLine={false}
+                  width={105}
+                />
+                <Tooltip content={<ChartTooltip />} />
+                <Bar
+                  dataKey="count"
+                  name="Predictions"
+                  fill={C.violet}
+                  radius={[0, 6, 6, 0]}
+                  barSize={20}
+                />
+              </BarChart>
+            </ResponsiveContainer>
+          ) : (
+            <div className="flex items-center justify-center h-[260px] text-slate-500 text-sm">
+              No disease prediction data available
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Bottom Row - Activity Feed and System Status */}
+      {/* ═══════════════════════════════════════════════════════════
+         ROW 3 — Quick Stats + Recent Activity Feed
+         ═══════════════════════════════════════════════════════════ */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Activity Feed */}
-        <div className="lg:col-span-2">
-          <ActivityFeed activities={recentActivities} maxItems={8} />
+        {/* ── Quick Stats ── */}
+        <div className="bg-slate-800/50 border border-slate-700/50 rounded-2xl p-6">
+          <h3 className="text-base font-semibold text-white mb-4">Quick Stats</h3>
+          <div className="space-y-4">
+            {[
+              {
+                label: 'Recent Registrations',
+                value: fmt(metrics.recent_registrations),
+                accent: C.green,
+              },
+              {
+                label: 'Recent Uploads',
+                value: fmt(metrics.recent_uploads),
+                accent: C.cyan,
+              },
+              {
+                label: 'Active Users',
+                value: fmt(metrics.active_users),
+                accent: C.blue,
+              },
+              {
+                label: 'Extraction Success',
+                value:
+                  metrics.extraction_success_rate != null
+                    ? `${pct(metrics.extraction_success_rate)}%`
+                    : '—',
+                accent: C.amber,
+              },
+            ].map((row) => (
+              <div
+                key={row.label}
+                className="flex items-center justify-between py-2 border-b border-slate-700/50 last:border-0"
+              >
+                <span className="text-sm text-slate-400">{row.label}</span>
+                <span className="text-sm font-bold text-white tabular-nums">{row.value}</span>
+              </div>
+            ))}
+          </div>
+
+          {/* Extraction success progress bar */}
+          {metrics.extraction_success_rate != null && (
+            <div className="mt-4">
+              <div className="flex justify-between text-xs text-slate-500 mb-1">
+                <span>Extraction Rate</span>
+                <span>{pct(metrics.extraction_success_rate)}%</span>
+              </div>
+              <div className="h-2 bg-slate-900 rounded-full overflow-hidden">
+                <div
+                  className="h-full rounded-full transition-all duration-700"
+                  style={{
+                    width: `${pct(metrics.extraction_success_rate)}%`,
+                    backgroundColor:
+                      pct(metrics.extraction_success_rate) >= 80
+                        ? C.green
+                        : pct(metrics.extraction_success_rate) >= 50
+                        ? C.amber
+                        : C.red,
+                  }}
+                />
+              </div>
+            </div>
+          )}
         </div>
 
-        {/* System Health */}
-        <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6 hover:shadow-md transition-shadow">
-          <h3 className="text-lg font-semibold text-gray-900 mb-4">System Health</h3>
-          
-          <div className="space-y-6">
-            {/* Extraction Success Rate */}
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium text-gray-700">Extraction Success</p>
-                <p className="text-xs text-gray-500">NLP extraction rate</p>
-              </div>
-              <ProgressRing
-                percentage={metrics.extraction_success_rate || 0}
-                size={80}
-                color={metrics.extraction_success_rate >= 80 ? '#10b981' : '#f59e0b'}
-              />
+        {/* ── Recent Activity Feed ── */}
+        <div className="lg:col-span-2 bg-slate-800/50 border border-slate-700/50 rounded-2xl p-6">
+          <h3 className="text-base font-semibold text-white mb-4 flex items-center gap-2">
+            <Activity className="w-5 h-5 text-emerald-400" />
+            Recent Activity
+          </h3>
+          {recentActivities.length > 0 ? (
+            <div className="space-y-1 max-h-[340px] overflow-y-auto scrollbar-thin">
+              {recentActivities.map((act, i) => (
+                <ActivityItem key={act._id || i} act={act} />
+              ))}
             </div>
-
-            {/* Quick Stats */}
-            <div className="pt-4 border-t border-gray-100 space-y-3">
-              <div className="flex items-center justify-between text-sm">
-                <span className="text-gray-500">Reports Processed</span>
-                <span className="font-semibold text-gray-900">
-                  {metrics.total_reports || 0}
-                </span>
-              </div>
-              <div className="flex items-center justify-between text-sm">
-                <span className="text-gray-500">Recent Registrations</span>
-                <span className="font-semibold text-emerald-600">
-                  +{metrics.recent_registrations || 0}
-                </span>
-              </div>
-              <div className="flex items-center justify-between text-sm">
-                <span className="text-gray-500">Recent Uploads</span>
-                <span className="font-semibold text-teal-600">
-                  +{metrics.recent_uploads || 0}
-                </span>
-              </div>
+          ) : (
+            <div className="flex flex-col items-center justify-center py-12 text-slate-500 text-sm gap-2">
+              <Activity className="w-8 h-8 opacity-40" />
+              <span>No recent activity</span>
             </div>
-
-            {/* Quick Actions */}
-            <div className="pt-4 border-t border-gray-100">
-              <p className="text-sm font-medium text-gray-700 mb-3">Quick Actions</p>
-              <div className="space-y-2">
-                <button
-                  onClick={() => navigate('/admin/users')}
-                  className="w-full text-left px-3 py-2 text-sm text-emerald-700 hover:bg-emerald-50 rounded-lg transition-colors font-medium"
-                >
-                  → Manage Users
-                </button>
-                <button
-                  onClick={() => navigate('/admin/reports')}
-                  className="w-full text-left px-3 py-2 text-sm text-emerald-700 hover:bg-emerald-50 rounded-lg transition-colors font-medium"
-                >
-                  → View Reports
-                </button>
-                <button
-                  onClick={() => navigate('/admin/system')}
-                  className="w-full text-left px-3 py-2 text-sm text-emerald-700 hover:bg-emerald-50 rounded-lg transition-colors font-medium"
-                >
-                  → System Status
-                </button>
-              </div>
-            </div>
-          </div>
+          )}
         </div>
       </div>
 
-      {/* Additional Widgets Row */}
-      <div className="grid grid-cols-1 lg:grid-cols-4 gap-6 mt-8">
-        {/* Critical Alerts Widget */}
-        <div className="bg-gradient-to-br from-red-500 to-red-600 rounded-xl shadow-lg p-6 text-white">
-          <div className="flex items-center justify-between mb-4">
-            <div className="p-2 bg-white/20 rounded-lg">
-              <BellAlertIcon className="w-6 h-6" />
-            </div>
-            <span className="text-3xl font-bold">{riskDistribution.high || 0}</span>
-          </div>
-          <h4 className="font-semibold mb-1">Critical Alerts</h4>
-          <p className="text-sm opacity-80">High-risk patients need attention</p>
-          <button 
-            onClick={() => navigate('/admin/alerts')}
-            className="mt-4 w-full py-2 bg-white/20 rounded-lg text-sm font-medium hover:bg-white/30 transition-colors flex items-center justify-center"
-          >
-            View Alerts
-            <ArrowTopRightOnSquareIcon className="w-4 h-4 ml-2" />
-          </button>
+      {/* ═══════════════════════════════════════════════════════════
+         ROW 4 — Risk Level Summary Cards
+         ═══════════════════════════════════════════════════════════ */}
+      {totalRisk > 0 && (
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
+          {riskChartData.map((r) => {
+            const percentage = totalRisk > 0 ? pct((r.value / totalRisk) * 100) : 0;
+            return (
+              <div
+                key={r.name}
+                className="bg-slate-800/50 border border-slate-700/50 rounded-2xl p-5"
+              >
+                <div className="flex items-center justify-between mb-3">
+                  <span className="text-sm font-medium text-slate-400">{r.name} Risk</span>
+                  <span
+                    className="text-xs font-bold px-2.5 py-0.5 rounded-full border"
+                    style={{
+                      color: r.color,
+                      backgroundColor: `${r.color}15`,
+                      borderColor: `${r.color}30`,
+                    }}
+                  >
+                    {fmt(r.value)}
+                  </span>
+                </div>
+                <div className="h-2 bg-slate-900 rounded-full overflow-hidden">
+                  <div
+                    className="h-full rounded-full transition-all duration-700"
+                    style={{
+                      width: `${percentage}%`,
+                      backgroundColor: r.color,
+                    }}
+                  />
+                </div>
+                <p className="text-xs text-slate-500 mt-1.5 tabular-nums">
+                  {percentage.toFixed(1)}% of total predictions
+                </p>
+              </div>
+            );
+          })}
         </div>
-
-        {/* ML Model Status */}
-        <div className="bg-gradient-to-br from-indigo-500 to-purple-600 rounded-xl shadow-lg p-6 text-white">
-          <div className="flex items-center justify-between mb-4">
-            <div className="p-2 bg-white/20 rounded-lg">
-              <CpuChipIcon className="w-6 h-6" />
-            </div>
-            <span className="flex items-center">
-              <span className="w-2 h-2 bg-green-400 rounded-full animate-pulse mr-2"></span>
-              Active
-            </span>
-          </div>
-          <h4 className="font-semibold mb-1">ML Model</h4>
-          <p className="text-sm opacity-80">Risk prediction model v1.0</p>
-          <div className="mt-4 flex items-center justify-between text-sm">
-            <span className="opacity-80">Accuracy</span>
-            <span className="font-semibold">89.5%</span>
-          </div>
-        </div>
-
-        {/* Database Status */}
-        <div className="bg-gradient-to-br from-emerald-500 to-teal-600 rounded-xl shadow-lg p-6 text-white">
-          <div className="flex items-center justify-between mb-4">
-            <div className="p-2 bg-white/20 rounded-lg">
-              <CircleStackIcon className="w-6 h-6" />
-            </div>
-            <span className="flex items-center">
-              <span className="w-2 h-2 bg-green-300 rounded-full animate-pulse mr-2"></span>
-              Healthy
-            </span>
-          </div>
-          <h4 className="font-semibold mb-1">Database</h4>
-          <p className="text-sm opacity-80">MongoDB Atlas connected</p>
-          <div className="mt-4 grid grid-cols-2 gap-2 text-sm">
-            <div>
-              <span className="opacity-80">Queries</span>
-              <p className="font-semibold">1.2K/hr</p>
-            </div>
-            <div>
-              <span className="opacity-80">Latency</span>
-              <p className="font-semibold">12ms</p>
-            </div>
-          </div>
-        </div>
-
-        {/* Server Status */}
-        <div className="bg-gradient-to-br from-blue-500 to-cyan-600 rounded-xl shadow-lg p-6 text-white">
-          <div className="flex items-center justify-between mb-4">
-            <div className="p-2 bg-white/20 rounded-lg">
-              <ServerIcon className="w-6 h-6" />
-            </div>
-            <span className="flex items-center">
-              <span className="w-2 h-2 bg-green-300 rounded-full animate-pulse mr-2"></span>
-              Online
-            </span>
-          </div>
-          <h4 className="font-semibold mb-1">API Server</h4>
-          <p className="text-sm opacity-80">Flask backend running</p>
-          <div className="mt-4 grid grid-cols-2 gap-2 text-sm">
-            <div>
-              <span className="opacity-80">Uptime</span>
-              <p className="font-semibold">99.9%</p>
-            </div>
-            <div>
-              <span className="opacity-80">Response</span>
-              <p className="font-semibold">145ms</p>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Quick Navigation Cards */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mt-8">
-        <button
-          onClick={() => navigate('/admin/analytics')}
-          className="p-4 bg-white rounded-xl shadow-sm border border-gray-100 hover:shadow-md hover:border-emerald-200 transition-all group"
-        >
-          <ChartPieIcon className="w-8 h-8 text-emerald-500 mb-2 group-hover:scale-110 transition-transform" />
-          <h4 className="font-semibold text-gray-900">Analytics</h4>
-          <p className="text-xs text-gray-500">View detailed insights</p>
-        </button>
-
-        <button
-          onClick={() => navigate('/admin/notifications')}
-          className="p-4 bg-white rounded-xl shadow-sm border border-gray-100 hover:shadow-md hover:border-emerald-200 transition-all group relative"
-        >
-          <div className="absolute top-3 right-3 w-2 h-2 bg-red-500 rounded-full"></div>
-          <ShieldExclamationIcon className="w-8 h-8 text-amber-500 mb-2 group-hover:scale-110 transition-transform" />
-          <h4 className="font-semibold text-gray-900">Notifications</h4>
-          <p className="text-xs text-gray-500">3 unread messages</p>
-        </button>
-
-        <button
-          onClick={() => navigate('/admin/settings')}
-          className="p-4 bg-white rounded-xl shadow-sm border border-gray-100 hover:shadow-md hover:border-emerald-200 transition-all group"
-        >
-          <EyeIcon className="w-8 h-8 text-blue-500 mb-2 group-hover:scale-110 transition-transform" />
-          <h4 className="font-semibold text-gray-900">Settings</h4>
-          <p className="text-xs text-gray-500">Configure system</p>
-        </button>
-
-        <button
-          onClick={() => navigate('/admin/audit')}
-          className="p-4 bg-white rounded-xl shadow-sm border border-gray-100 hover:shadow-md hover:border-emerald-200 transition-all group"
-        >
-          <ClockIcon className="w-8 h-8 text-purple-500 mb-2 group-hover:scale-110 transition-transform" />
-          <h4 className="font-semibold text-gray-900">Audit Logs</h4>
-          <p className="text-xs text-gray-500">Track all actions</p>
-        </button>
-      </div>
-    </AdminLayout>
+      )}
+    </div>
   );
 };
 

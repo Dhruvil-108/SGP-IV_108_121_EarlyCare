@@ -5,17 +5,127 @@ from flask import Blueprint, request, jsonify, current_app
 from pymongo import MongoClient
 from werkzeug.utils import secure_filename
 import os
+import re
+from difflib import SequenceMatcher
 from bson.objectid import ObjectId
 from datetime import datetime
 
 from models.user_model import Report
 from services.pdf_extractor import PDFExtractor
 from services.nlp_processor import NLPProcessor
-from services.risk_predictor import RiskPredictor
+from services.risk_predictor_optimized import RiskPredictorOptimized
 from utils.auth_utils import token_required
-from utils.validators import validate_medical_report
+from utils.validators import validate_medical_report, get_risk_level_from_score
 
 report_bp = Blueprint('reports', __name__)
+
+# Initialize predictor once (uses cached global models)
+_report_predictor_instance = None
+
+def get_report_predictor():
+    """Get global predictor instance with cached models."""
+    global _report_predictor_instance
+    if _report_predictor_instance is None:
+        _report_predictor_instance = RiskPredictorOptimized(use_global_models=True)
+    return _report_predictor_instance
+
+
+def normalize_name(name):
+    """Normalize a name to lower-case alpha tokens with spaces only."""
+    if not isinstance(name, str):
+        return ""
+    return re.sub(r"\s+", " ", re.sub(r"[^a-zA-Z\s]", "", name).lower()).strip()
+
+
+def extract_patient_name(text):
+    """Extract patient name from medical report text using multiple label patterns."""
+    if not isinstance(text, str) or not text.strip():
+        return None
+
+    cleaned = re.sub(r"\s+", " ", text).strip()
+
+    patterns = [
+        r"Patient Name[:-]?\s*([A-Za-z ]{3,50})",
+        r"Name[:-]?\s*([A-Za-z ]{3,50})",
+        r"Pt Name[:-]?\s*([A-Za-z ]{3,50})",
+    ]
+
+    blacklist = {"name", "patient", "mr", "mrs", "ms", "dr", "miss", "master", "mrs.", "mr.", "ms.", "dr."}
+
+    for pattern in patterns:
+        match = re.search(pattern, cleaned, flags=re.IGNORECASE)
+        if match and match.group(1):
+            candidate = re.sub(r"\s+", " ", match.group(1)).strip()
+            candidate = re.sub(r"\b(?:mr|mrs|ms|dr|miss|master)\.?\b", "", candidate, flags=re.IGNORECASE)
+            candidate = re.sub(r"\s+", " ", candidate).strip()
+            tokens = [token for token in re.findall(r"[A-Za-z]+", candidate) if token.lower() not in blacklist]
+            if len(tokens) >= 2:
+                return " ".join(tokens[:4]).strip()
+
+    lines = cleaned.split("\n")
+    for line in lines[:20]:
+        if re.search(r"\b(name|patient)\b", line, flags=re.IGNORECASE):
+            candidate = line.split(":", 1)[1] if ":" in line else line.split("-", 1)[-1]
+            tokens = [token for token in re.findall(r"[A-Za-z]+", candidate) if token.lower() not in blacklist]
+            if len(tokens) >= 2:
+                return " ".join(tokens[:4]).strip()
+
+    possible_names = re.findall(r"\b[A-Z][a-z]+\s+[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?\b", text)
+    if possible_names:
+        candidate = re.sub(r"\s+", " ", possible_names[0]).strip()
+        return candidate if len(candidate.split()) >= 2 else None
+
+    return None
+
+
+def is_name_matching(user_name, report_name):
+    """Check whether the user's name matches the report name with flexible token overlap."""
+    user_normalized = normalize_name(user_name)
+    report_normalized = normalize_name(report_name)
+
+    if not user_normalized or not report_normalized:
+        return False
+
+    user_parts = [part for part in user_normalized.split(" ") if part]
+    report_parts = [part for part in report_normalized.split(" ") if part]
+
+    if not user_parts or not report_parts:
+        return False
+
+    match_count = 0
+    for part in user_parts:
+        if part in report_parts:
+            match_count += 1
+
+    if match_count >= 2:
+        return True
+
+    # Light fuzzy fallback for OCR noise on short names.
+    if len(user_parts) >= 2 and len(report_parts) >= 2:
+        first_score = SequenceMatcher(None, user_parts[0], report_parts[0]).ratio()
+        last_score = SequenceMatcher(None, user_parts[-1], report_parts[-1]).ratio()
+        return first_score >= 0.85 and last_score >= 0.85
+
+    return False
+
+
+def _validate_report_owner_name(user_name, report_text):
+    """Validate that the report name matches the logged-in user's name."""
+    report_name = extract_patient_name(report_text)
+    print("User Name:", user_name)
+    print("Extracted Name:", report_name)
+
+    if not report_name:
+        print("Match Result:", False)
+        return "ANONYMOUS"
+
+    is_valid = is_name_matching(user_name, report_name)
+    print("Match Result:", is_valid)
+
+    if is_valid:
+        return "MATCH"
+
+    return "MISMATCH"
 
 
 # =============================================================================
@@ -121,10 +231,75 @@ def _get_feature_unit(feature_name: str) -> str:
     return units.get(feature_name, '')
 
 
+def _normalize_risk_predictions(predictions: dict) -> dict:
+    """Normalize prediction payload to a single schema used across backend/frontend."""
+    normalized = {}
+    if not isinstance(predictions, dict):
+        return normalized
+
+    for disease, data in predictions.items():
+        if not isinstance(data, dict):
+            continue
+
+        raw_score = data.get('score', data.get('risk_score', data.get('score_percent', 0)))
+        try:
+            score = float(raw_score)
+        except (TypeError, ValueError):
+            score = 0.0
+        if score <= 1.0:
+            score *= 100.0
+        score = max(0.0, min(100.0, score))
+
+        level = data.get('level', data.get('risk_level'))
+        if isinstance(level, str) and level.lower() == 'medium':
+            level = 'Moderate'
+        
+        # Ensure level is valid - if missing or invalid, calculate from score
+        if not level or level == 'Unknown':
+            level = get_risk_level_from_score(score)
+        
+        factors = data.get('factors', data.get('extracted_values', {}))
+        risk_factors = data.get('risk_factors', [])
+
+        normalized[disease] = {
+            'score': score,
+            'level': level,
+            'factors': factors if isinstance(factors, dict) else {},
+            # Keep aliases to avoid breaking older consumers
+            'risk_score': score,
+            'risk_level': level,
+            'extracted_values': factors if isinstance(factors, dict) else {},
+            'risk_factors': risk_factors if isinstance(risk_factors, list) else []
+        }
+
+    return normalized
+
+
+def _normalize_disease_type(disease_type: str) -> str:
+    """Normalize disease labels/aliases from UI to canonical backend keys."""
+    if not disease_type:
+        return disease_type
+
+    key = disease_type.strip().lower().replace('-', '_').replace(' ', '_')
+    aliases = {
+        'heart': 'heart_disease',
+        'heartdisease': 'heart_disease',
+        'blood_pressure': 'hypertension',
+        'bp': 'hypertension',
+        'cholestrol': 'cholesterol'
+    }
+    return aliases.get(key, key)
+
+
 def get_db():
     """Get MongoDB connection"""
     client = MongoClient(current_app.config['MONGO_URI'])
     return client.earlycare
+
+
+def _build_file_url(filename):
+    """Build an absolute URL for a stored upload."""
+    return f"{request.host_url.rstrip('/')}/uploads/{filename}"
 
 @report_bp.route('/upload', methods=['POST'])
 @token_required
@@ -144,6 +319,7 @@ def upload_report():
         
         # Get disease_type from form data
         disease_type = request.form.get('disease_type', None)
+        disease_type = _normalize_disease_type(disease_type)
         print(f"Disease type: {disease_type}")
         
         if file.filename == '':
@@ -159,6 +335,7 @@ def upload_report():
         filepath = os.path.join(current_app.config['UPLOAD_FOLDER'], filename)
         print(f"Saving file to: {filepath}")
         file.save(filepath)
+        file_url = _build_file_url(filename)
         
         try:
             # Extract PDF content using enhanced extractor
@@ -176,6 +353,9 @@ def upload_report():
                 pdf_content['text'],
                 pdf_content['tables']
             )
+
+            # Name validation before prediction has been removed per configuration.
+            # Predictions will proceed regardless of extracted patient name.
             
             # Debug: Log all extracted data
             print(f"\n=== EXTRACTION RESULTS ===")
@@ -194,8 +374,8 @@ def upload_report():
                 return jsonify({'error': 'Could not extract any medical parameters from the report. Please check if the PDF contains medical test data.'}), 400
             
             try:
-                # Predict risks using both legacy parameters and new ML features
-                predictor = RiskPredictor()
+                # Predict risks using both legacy parameters and new ML features (uses cached models)
+                predictor = get_report_predictor()
                 
                 # Combine legacy parameters with ML features for comprehensive prediction
                 combined_params = extracted_data.get('parameters', {})
@@ -215,6 +395,7 @@ def upload_report():
                 
                 # Predict only for selected disease if specified
                 risk_predictions = predictor.predict_all_risks(combined_params, disease_type)
+                risk_predictions = _normalize_risk_predictions(risk_predictions)
             except Exception as e:
                 print(f"Risk prediction error: {str(e)}")
                 import traceback
@@ -225,9 +406,9 @@ def upload_report():
                     'hypertension': {'score': 0, 'level': 'Unknown'},
                     'cholesterol': {'score': 0, 'level': 'Unknown'}
                 }
+                risk_predictions = _normalize_risk_predictions(risk_predictions)
             
             # Prepare report data
-            db = get_db()
             test_name = extracted_data['metadata'].get('test_type', 'Medical Report')
             test_date = extracted_data['metadata'].get('test_date', None)
             
@@ -296,6 +477,7 @@ def upload_report():
             print(f"  Selected Disease: {disease_type}")
             
             # Save report to database
+            db = get_db()
             print(f"\nCalling Report.create_report...")
             report_id = Report.create_report(
                 db,
@@ -304,15 +486,11 @@ def upload_report():
                 test_name,
                 test_date,
                 report_data,
-                disease_type
+                disease_type,
+                file_url=file_url
             )
             
             print(f"✓ Report successfully saved with ID: {str(report_id)}")
-            
-            # Cleanup uploaded file
-            if os.path.exists(filepath):
-                os.remove(filepath)
-                print(f"✓ Uploaded file cleaned up")
             
             return jsonify({
                 'message': 'Report uploaded and processed successfully',
@@ -387,6 +565,8 @@ def get_reports():
             print(f"  Created: {report.get('created_at', 'N/A')}")
             print(f"  Has Parameters: {'parameters' in report}")
             print(f"  Has Risk Predictions: {'risk_predictions' in report}")
+            if report.get('filename') and not report.get('file_url'):
+                report['file_url'] = _build_file_url(report['filename'])
             
             report['_id'] = str(report['_id'])
             report['user_id'] = str(report['user_id'])
@@ -421,6 +601,8 @@ def get_report(report_id):
         
         report['_id'] = str(report['_id'])
         report['user_id'] = str(report['user_id'])
+        if report.get('filename') and not report.get('file_url'):
+            report['file_url'] = _build_file_url(report['filename'])
         
         return jsonify({
             'message': 'Report retrieved',
@@ -449,7 +631,7 @@ def get_report_results(report_id):
             'test_name': report.get('test_name', report_data.get('test_name', 'Medical Report')),
             'test_date': report.get('test_date', report_data.get('test_date')),
             'selected_disease': report.get('disease_type', report_data.get('selected_disease')),
-            'risk_predictions': report_data.get('risk_predictions', {}),
+            'risk_predictions': _normalize_risk_predictions(report_data.get('risk_predictions', {})),
             'preventive_suggestions': report_data.get('preventive_suggestions', {}),
             'extracted_data': {
                 'parameters': report_data.get('parameters', {}),

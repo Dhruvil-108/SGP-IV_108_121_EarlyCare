@@ -1,867 +1,310 @@
 /**
- * User Management Page
- * ====================
- * Admin page for managing user accounts.
- * 
- * Features:
- * - Paginated user list
- * - Search and filter functionality
- * - User status management (activate, suspend, deactivate)
- * - User details modal
- * - Audit trail for status changes
- * - Bulk operations (select multiple users)
- * - Export functionality
- * 
- * Privacy:
- * - Only displays limited user info
- * - Sensitive data is masked
+ * User Management — Unified Slate Dark
  */
-
 import React, { useState, useEffect, useCallback } from 'react';
-import {
-  MagnifyingGlassIcon,
-  FunnelIcon,
-  ArrowPathIcon,
-  XMarkIcon,
-  UserIcon,
-  ExclamationTriangleIcon,
-  CheckCircleIcon,
-  ArrowDownTrayIcon,
-  TrashIcon,
-  PauseCircleIcon,
-  PlayCircleIcon,
-  EnvelopeIcon
-} from '@heroicons/react/24/outline';
+import { motion, AnimatePresence } from 'framer-motion';
+import { Users, Search, Filter, Download, RefreshCw, Eye, X, ChevronLeft, ChevronRight, UserCircle, Mail, Calendar, Plus, Pencil, Trash2 } from 'lucide-react';
+import { getUsers, getUserDetails, updateUserStatus, createUser, updateUser, deleteUser, exportUsers } from '../../services/adminApi';
+import { showToast } from '../../utils/toast';
+import FancySelect from '../../components/Common/FancySelect';
 
-// Import admin components and layout
-import AdminLayout from '../../components/Admin/AdminLayout';
-import UserTable from '../../components/Admin/UserTable';
-
-// Import admin API
-import { getUsers, getUserDetails, updateUserStatus, bulkUpdateUserStatus, bulkSendNotifications, exportUsers } from '../../services/adminApi';
+const statusColors = { active: 'bg-[#DFF7E8] text-[#1F8F5E] border-[#2CB97D]/25', inactive: 'bg-[#DFF7E8] text-[#7AA98A] border-[#DFF7E8]', suspended: 'bg-red-500/10 text-red-400 border-red-500/20', deactivated: 'bg-orange-500/10 text-orange-400 border-orange-500/20' };
+const formatDate = d => d ? new Date(d).toLocaleDateString() : 'N/A';
+const emptyCreateForm = { name: '', email: '', password: '', age: '', gender: '', role: 'user', status: 'active' };
 
 const UserManagement = () => {
-  // State management
-  const [users, setUsers] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [pagination, setPagination] = useState({
-    page: 1,
-    limit: 20,
-    total: 0,
-    pages: 1
-  });
+  const [users, setUsers] = useState([]); const [loading, setLoading] = useState(true); const [error, setError] = useState(null);
+  const [page, setPage] = useState(1); const [totalPages, setTotalPages] = useState(1); const [totalUsers, setTotalUsers] = useState(0);
+  const [search, setSearch] = useState(''); const [statusFilter, setStatusFilter] = useState(''); const [showFilters, setShowFilters] = useState(false);
+  const [selectedUser, setSelectedUser] = useState(null); const [showModal, setShowModal] = useState(false); const [detailLoading, setDetailLoading] = useState(false);
+  const [selectedIds, setSelectedIds] = useState([]);
+  const [showCreateModal, setShowCreateModal] = useState(false); const [showEditModal, setShowEditModal] = useState(false);
+  const [createForm, setCreateForm] = useState(emptyCreateForm); const [editForm, setEditForm] = useState({ id: '', name: '', email: '', age: '', gender: '', role: 'user', status: 'active' });
+  const [saving, setSaving] = useState(false);
 
-  // Filter and search state
-  const [searchTerm, setSearchTerm] = useState('');
-  const [statusFilter, setStatusFilter] = useState('');
-  const [showFilters, setShowFilters] = useState(false);
-
-  // Modal state for user details
-  const [selectedUser, setSelectedUser] = useState(null);
-  const [showUserModal, setShowUserModal] = useState(false);
-  const [userLoading, setUserLoading] = useState(false);
-
-  // Status change confirmation state
-  const [statusChangeModal, setStatusChangeModal] = useState({
-    show: false,
-    userId: null,
-    newStatus: null,
-    reason: ''
-  });
-  const [statusUpdating, setStatusUpdating] = useState(false);
-
-  // Toast notification state
-  const [toast, setToast] = useState({ show: false, message: '', type: 'success' });
-
-  // Bulk selection state
-  const [selectedUsers, setSelectedUsers] = useState([]);
-  const [showBulkActions, setShowBulkActions] = useState(false);
-  const [bulkActionModal, setBulkActionModal] = useState({
-    show: false,
-    action: null,
-    reason: '',
-    message: { title: '', message: '', type: 'info', priority: 'normal' }
-  });
-
-  /**
-   * Fetch users from API
-   */
   const fetchUsers = useCallback(async () => {
     try {
-      setLoading(true);
-      setError(null);
+      setLoading(true); setError(null);
+      const params = { page, limit: 20, ...(search && { search }), ...(statusFilter && { status: statusFilter }) };
+      const res = await getUsers(params); setUsers(res.data.users || []); setTotalPages(res.data.pagination?.pages || res.data.pages || 1); setTotalUsers(res.data.pagination?.total || res.data.total || 0);
+    } catch (err) { setError(err.response?.data?.error || 'Failed to load users'); }
+    finally { setLoading(false); }
+  }, [page, search, statusFilter]);
 
-      const params = {
-        page: pagination.page,
-        limit: pagination.limit,
-        ...(searchTerm && { search: searchTerm }),
-        ...(statusFilter && { status: statusFilter })
-      };
+  useEffect(() => { fetchUsers(); }, [fetchUsers]);
 
-      const response = await getUsers(params);
-      setUsers(response.data.users);
-      setPagination(response.data.pagination);
-      setSelectedUsers([]); // Clear selection on fetch
-
-      console.log('Users loaded:', response.data.users.length);
-    } catch (err) {
-      console.error('Failed to load users:', err);
-      setError(err.response?.data?.error || 'Failed to load users');
-    } finally {
-      setLoading(false);
-    }
-  }, [pagination.page, pagination.limit, searchTerm, statusFilter]);
-
-  // Fetch users on mount and when filters change
+  // Clear selection when filters/search/page changes
   useEffect(() => {
-    fetchUsers();
-  }, [fetchUsers]);
+    setSelectedIds([]);
+  }, [page, search, statusFilter]);
 
-  /**
-   * Handle page change
-   */
-  const handlePageChange = (newPage) => {
-    setPagination(prev => ({ ...prev, page: newPage }));
-  };
-
-  /**
-   * Handle search with debounce
-   */
-  const handleSearch = (value) => {
-    setSearchTerm(value);
-    setPagination(prev => ({ ...prev, page: 1 })); // Reset to first page
-  };
-
-  /**
-   * Handle status filter change
-   */
-  const handleStatusFilterChange = (status) => {
-    setStatusFilter(status);
-    setPagination(prev => ({ ...prev, page: 1 }));
-  };
-
-  /**
-   * View user details
-   */
   const handleViewUser = async (userId) => {
     try {
-      setUserLoading(true);
-      setShowUserModal(true);
-
-      const response = await getUserDetails(userId);
-      setSelectedUser(response.data.user);
-    } catch (err) {
-      console.error('Failed to load user details:', err);
-      showToast('Failed to load user details', 'error');
-    } finally {
-      setUserLoading(false);
-    }
+      setDetailLoading(true); const res = await getUserDetails(userId); setSelectedUser(res.data.user); setShowModal(true);
+    } catch (err) { console.error('Failed to load user details:', err); }
+    finally { setDetailLoading(false); }
   };
 
-  /**
-   * Initiate status change
-   */
-  const handleStatusChangeInit = (userId, newStatus) => {
-    const user = users.find(u => u.id === userId);
-    if (user?.status === newStatus) return;
+  const handleStatusChange = async (userId, newStatus) => {
+    try {
+      await updateUserStatus(userId, newStatus); fetchUsers();
+      if (newStatus === 'suspended') showToast.success('User suspended', 'Account access has been revoked.');
+      else if (newStatus === 'active') showToast.success('User activated', 'Account is now active.');
+      else showToast.success('Status updated', `Account set to ${newStatus}.`);
+    } catch (err) { showToast.error('Action failed', 'Could not update user status.'); }
+  };
 
-    setStatusChangeModal({
-      show: true,
-      userId,
-      newStatus,
-      reason: ''
+  const openCreateModal = () => {
+    setCreateForm(emptyCreateForm);
+    setShowCreateModal(true);
+  };
+
+  const openEditModal = (u) => {
+    const id = getUserId(u);
+    setEditForm({
+      id,
+      name: u.name || '',
+      email: u.email || '',
+      age: u.age ?? '',
+      gender: u.gender || '',
+      role: u.role || 'user',
+      status: u.status || 'active'
     });
+    setShowEditModal(true);
   };
 
-  /**
-   * Confirm and execute status change
-   */
-  const handleStatusChangeConfirm = async () => {
+  const handleCreateUser = async () => {
+    const payload = {
+      name: (createForm.name || '').trim(),
+      email: (createForm.email || '').trim(),
+      password: createForm.password || '',
+      age: createForm.age === '' ? null : Number(createForm.age),
+      gender: createForm.gender || null,
+      role: createForm.role || 'user',
+      status: createForm.status || 'active'
+    };
+
+    if (!payload.name || !payload.email || !payload.password) {
+      showToast.error('Missing fields', 'Name, email, and password are required.');
+      return;
+    }
+
     try {
-      setStatusUpdating(true);
-
-      await updateUserStatus(
-        statusChangeModal.userId,
-        statusChangeModal.newStatus,
-        statusChangeModal.reason
-      );
-
-      // Update local state
-      setUsers(prev =>
-        prev.map(user =>
-          user.id === statusChangeModal.userId
-            ? { ...user, status: statusChangeModal.newStatus }
-            : user
-        )
-      );
-
-      showToast(`User status updated to ${statusChangeModal.newStatus}`, 'success');
-      setStatusChangeModal({ show: false, userId: null, newStatus: null, reason: '' });
+      setSaving(true);
+      await createUser(payload);
+      showToast.success('User created', 'New user account has been created.');
+      setShowCreateModal(false);
+      await fetchUsers();
     } catch (err) {
-      console.error('Failed to update status:', err);
-      showToast(err.response?.data?.error || 'Failed to update status', 'error');
+      showToast.error('Create failed', err.response?.data?.error || 'Could not create user.');
     } finally {
-      setStatusUpdating(false);
+      setSaving(false);
     }
   };
 
-  /**
-   * Show toast notification
-   */
-  const showToast = (message, type = 'success') => {
-    setToast({ show: true, message, type });
-    setTimeout(() => setToast({ show: false, message: '', type: 'success' }), 3000);
-  };
+  const handleEditUser = async () => {
+    const payload = {
+      name: (editForm.name || '').trim(),
+      email: (editForm.email || '').trim(),
+      age: editForm.age === '' ? null : Number(editForm.age),
+      gender: editForm.gender || null,
+      role: editForm.role || 'user',
+      status: editForm.status || 'active'
+    };
 
-  /**
-   * Clear all filters
-   */
-  const clearFilters = () => {
-    setSearchTerm('');
-    setStatusFilter('');
-    setPagination(prev => ({ ...prev, page: 1 }));
-  };
-
-  /**
-   * Toggle user selection for bulk actions
-   */
-  const handleToggleUserSelection = (userId) => {
-    setSelectedUsers(prev => 
-      prev.includes(userId) 
-        ? prev.filter(id => id !== userId)
-        : [...prev, userId]
-    );
-  };
-
-  /**
-   * Select/Deselect all users
-   */
-  const handleSelectAll = () => {
-    if (selectedUsers.length === users.length) {
-      setSelectedUsers([]);
-    } else {
-      setSelectedUsers(users.map(u => u.id));
+    if (!payload.name || !payload.email) {
+      showToast.error('Missing fields', 'Name and email are required.');
+      return;
     }
-  };
 
-  /**
-   * Open bulk action modal
-   */
-  const openBulkActionModal = (action) => {
-    setBulkActionModal({
-      show: true,
-      action,
-      reason: '',
-      message: { title: '', message: '', type: 'info', priority: 'normal' }
-    });
-  };
-
-  /**
-   * Execute bulk action
-   */
-  const handleBulkActionConfirm = async () => {
     try {
-      setStatusUpdating(true);
-      
-      const { action, reason, message } = bulkActionModal;
-
-      if (action === 'notify') {
-        // Send notification to selected users
-        await bulkSendNotifications({
-          userIds: selectedUsers,
-          title: message.title || 'Admin Notification',
-          message: message.message,
-          type: message.type || 'info',
-          priority: message.priority || 'normal'
-        });
-        showToast(`Notification sent to ${selectedUsers.length} users`, 'success');
-      } else {
-        // Bulk status change
-        const newStatus = action === 'activate' ? 'active' : action === 'suspend' ? 'suspended' : 'deactivated';
-        await bulkUpdateUserStatus({
-          userIds: selectedUsers,
-          status: newStatus,
-          reason: reason
-        });
-        
-        // Update local state
-        setUsers(prev =>
-          prev.map(user =>
-            selectedUsers.includes(user.id)
-              ? { ...user, status: newStatus }
-              : user
-          )
-        );
-        showToast(`${selectedUsers.length} users updated to ${newStatus}`, 'success');
-      }
-
-      setSelectedUsers([]);
-      setBulkActionModal({ 
-        show: false, 
-        action: null, 
-        reason: '', 
-        message: { title: '', message: '', type: 'info', priority: 'normal' }
-      });
+      setSaving(true);
+      await updateUser(editForm.id, payload);
+      showToast.success('User updated', 'User details updated successfully.');
+      setShowEditModal(false);
+      await fetchUsers();
     } catch (err) {
-      console.error('Bulk action failed:', err);
-      showToast(err.response?.data?.error || 'Bulk action failed', 'error');
+      showToast.error('Update failed', err.response?.data?.error || 'Could not update user.');
     } finally {
-      setStatusUpdating(false);
+      setSaving(false);
     }
   };
 
-  /**
-   * Handle export users
-   */
-  const handleExportUsers = async (format) => {
+  const handleDeleteUser = async (u) => {
+    const id = getUserId(u);
+    if (!window.confirm(`Delete user ${u.name || 'this user'} permanently? This will remove all their reports.`)) return;
+
     try {
-      showToast(`Exporting users as ${format.toUpperCase()}...`, 'success');
-      const response = await exportUsers({ format, filters: { status: statusFilter, search: searchTerm } });
-      
-      // Create download link
-      const blob = new Blob([JSON.stringify(response.data, null, 2)], { type: 'application/json' });
-      const url = window.URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `users_export_${new Date().toISOString().split('T')[0]}.${format}`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      window.URL.revokeObjectURL(url);
-      
-      showToast(`Users exported successfully`, 'success');
+      await deleteUser(id, true);
+      showToast.success('User deleted', 'User account has been removed.');
+      await fetchUsers();
     } catch (err) {
-      console.error('Export failed:', err);
-      showToast('Export failed', 'error');
+      showToast.error('Delete failed', err.response?.data?.error || 'Could not delete user.');
     }
   };
+
+  const handleExport = async () => {
+    try { await exportUsers({ format: 'csv' }); } catch (err) { console.error('Export failed:', err); }
+  };
+
+  const getUserId = (u) => u.id || u._id;
+  const toggleSelect = (id) => setSelectedIds(prev => prev.includes(id) ? prev.filter(i => i !== id) : [...prev, id]);
+  const toggleSelectAll = () => setSelectedIds(selectedIds.length === users.length && users.length > 0 ? [] : users.map(getUserId));
 
   return (
-    <AdminLayout>
-      {/* Page Header */}
-      <div className="mb-6">
-        <h1 className="text-2xl font-bold text-gray-900">User Management</h1>
-        <p className="text-sm text-gray-500 mt-1">
-          View and manage registered user accounts
-        </p>
-      </div>
-
-      {/* Search and Filters Bar */}
-      <div className="mb-6 bg-white rounded-lg shadow-sm border border-gray-200 p-4">
-        <div className="flex flex-col sm:flex-row gap-4">
-          {/* Search Input */}
-          <div className="flex-1 relative">
-            <MagnifyingGlassIcon className="absolute left-3 top-1/2 transform -translate-y-1/2 h-5 w-5 text-gray-400" />
-            <input
-              type="text"
-              placeholder="Search by name or email..."
-              value={searchTerm}
-              onChange={(e) => handleSearch(e.target.value)}
-              className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-md focus:ring-emerald-500 focus:border-emerald-500"
-            />
-          </div>
-
-          {/* Filter Toggle */}
-          <button
-            onClick={() => setShowFilters(!showFilters)}
-            className={`inline-flex items-center px-4 py-2 border rounded-md text-sm font-medium ${
-              showFilters || statusFilter
-                ? 'border-emerald-500 text-emerald-600 bg-emerald-50'
-                : 'border-gray-300 text-gray-700 bg-white hover:bg-gray-50'
-            }`}
-          >
-            <FunnelIcon className="h-5 w-5 mr-2" />
-            Filters {statusFilter && '(1)'}
-          </button>
-
-          {/* Export Dropdown */}
-          <div className="relative group">
-            <button className="inline-flex items-center px-4 py-2 border border-gray-300 rounded-md text-sm font-medium text-gray-700 bg-white hover:bg-gray-50">
-              <ArrowDownTrayIcon className="h-5 w-5 mr-2" />
-              Export
-            </button>
-            <div className="absolute right-0 mt-2 w-40 bg-white rounded-md shadow-lg border border-gray-200 hidden group-hover:block z-10">
-              <button
-                onClick={() => handleExportUsers('csv')}
-                className="block w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-50"
-              >
-                Export as CSV
-              </button>
-              <button
-                onClick={() => handleExportUsers('json')}
-                className="block w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-50"
-              >
-                Export as JSON
-              </button>
-              <button
-                onClick={() => handleExportUsers('excel')}
-                className="block w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-50"
-              >
-                Export as Excel
-              </button>
-            </div>
-          </div>
-
-          {/* Refresh Button */}
-          <button
-            onClick={fetchUsers}
-            disabled={loading}
-            className="inline-flex items-center px-4 py-2 border border-gray-300 rounded-md text-sm font-medium text-gray-700 bg-white hover:bg-gray-50 disabled:opacity-50"
-          >
-            <ArrowPathIcon className={`h-5 w-5 mr-2 ${loading ? 'animate-spin' : ''}`} />
-            Refresh
-          </button>
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div><h1 className="text-2xl font-display font-bold text-white">User Management</h1><p className="text-sm text-slate-400 mt-1">View and manage registered user accounts</p></div>
+        <div className="flex items-center gap-3">
+          <button onClick={openCreateModal} className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium text-white bg-[#1F8F5E] hover:bg-[#16724A] transition-all"><Plus className="w-4 h-4" /> New User</button>
+          <button onClick={handleExport} className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium text-slate-400 border border-slate-700 hover:bg-slate-800 hover:text-white transition-all"><Download className="w-4 h-4" /> Export</button>
+          <button onClick={fetchUsers} disabled={loading} className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium text-slate-400 border border-slate-700 hover:bg-slate-800 hover:text-white transition-all"><RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} /> Refresh</button>
         </div>
-
-        {/* Expanded Filters */}
-        {showFilters && (
-          <div className="mt-4 pt-4 border-t border-gray-200 flex flex-wrap gap-4">
-            {/* Status Filter */}
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Status
-              </label>
-              <select
-                value={statusFilter}
-                onChange={(e) => handleStatusFilterChange(e.target.value)}
-                className="border border-gray-300 rounded-md px-3 py-2 focus:ring-emerald-500 focus:border-emerald-500"
-              >
-                <option value="">All Statuses</option>
-                <option value="active">Active</option>
-                <option value="inactive">Inactive</option>
-                <option value="suspended">Suspended</option>
-                <option value="deactivated">Deactivated</option>
-              </select>
-            </div>
-
-            {/* Clear Filters */}
-            {(searchTerm || statusFilter) && (
-              <button
-                onClick={clearFilters}
-                className="self-end text-sm text-emerald-600 hover:text-emerald-800"
-              >
-                Clear all filters
-              </button>
-            )}
-          </div>
-        )}
       </div>
 
-      {/* Bulk Actions Bar */}
-      {selectedUsers.length > 0 && (
-        <div className="mb-4 bg-emerald-50 border border-emerald-200 rounded-lg p-4">
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div className="flex items-center gap-2">
-              <input
-                type="checkbox"
-                checked={selectedUsers.length === users.length}
-                onChange={handleSelectAll}
-                className="h-4 w-4 text-emerald-600 rounded border-gray-300 focus:ring-emerald-500"
-              />
-              <span className="text-sm font-medium text-emerald-800">
-                {selectedUsers.length} user{selectedUsers.length > 1 ? 's' : ''} selected
-              </span>
-              <button
-                onClick={() => setSelectedUsers([])}
-                className="text-sm text-emerald-600 hover:text-emerald-800 underline ml-2"
-              >
-                Clear selection
-              </button>
-            </div>
-            
-            <div className="flex items-center gap-2">
-              <button
-                onClick={() => openBulkActionModal('activate')}
-                className="inline-flex items-center px-3 py-1.5 bg-green-600 text-white text-sm rounded-md hover:bg-green-700"
-              >
-                <PlayCircleIcon className="h-4 w-4 mr-1" />
-                Activate
-              </button>
-              <button
-                onClick={() => openBulkActionModal('suspend')}
-                className="inline-flex items-center px-3 py-1.5 bg-yellow-600 text-white text-sm rounded-md hover:bg-yellow-700"
-              >
-                <PauseCircleIcon className="h-4 w-4 mr-1" />
-                Suspend
-              </button>
-              <button
-                onClick={() => openBulkActionModal('deactivate')}
-                className="inline-flex items-center px-3 py-1.5 bg-red-600 text-white text-sm rounded-md hover:bg-red-700"
-              >
-                <TrashIcon className="h-4 w-4 mr-1" />
-                Deactivate
-              </button>
-              <button
-                onClick={() => openBulkActionModal('notify')}
-                className="inline-flex items-center px-3 py-1.5 bg-blue-600 text-white text-sm rounded-md hover:bg-blue-700"
-              >
-                <EnvelopeIcon className="h-4 w-4 mr-1" />
-                Send Notification
-              </button>
-            </div>
-          </div>
+      {/* Search & Filters */}
+      <div className="bg-slate-800/50 border border-slate-700/50 rounded-2xl p-4 flex flex-col sm:flex-row gap-3 items-center">
+        <div className="relative flex-1 w-full"><Search className="absolute left-3 top-2.5 w-4 h-4 text-slate-500" /><input type="text" value={search} onChange={e => { setSearch(e.target.value); setPage(1); }} placeholder="Search by name or email..." className="w-full pl-10 pr-4 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-sm text-slate-300 placeholder:text-slate-500 focus:ring-2 focus:ring-[#2CB97D]/40 focus:border-[#2CB97D]" /></div>
+        <button onClick={() => setShowFilters(!showFilters)} className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium border transition-all ${showFilters ? 'bg-[#DFF7E8] text-[#1F8F5E] border-[#2CB97D]/30' : 'text-slate-400 border-slate-700 hover:bg-slate-800'}`}><Filter className="w-4 h-4" /> Filters</button>
+      </div>
+      {showFilters && (
+        <div className="bg-slate-800/50 border border-slate-700/50 rounded-2xl p-4">
+          <FancySelect value={statusFilter} onChange={e => { setStatusFilter(e.target.value); setPage(1); }}>
+            <option value="">All Status</option><option value="active">Active</option><option value="inactive">Inactive</option><option value="suspended">Suspended</option>
+          </FancySelect>
         </div>
       )}
 
-      {/* Error Message */}
-      {error && (
-        <div className="mb-6 bg-red-50 border border-red-200 rounded-md p-4">
-          <div className="flex">
-            <ExclamationTriangleIcon className="h-5 w-5 text-red-400" />
-            <p className="ml-3 text-sm text-red-700">{error}</p>
-          </div>
-        </div>
-      )}
+      {error && <div className="bg-red-500/10 border border-red-500/20 rounded-xl p-4"><p className="text-sm text-red-400">{error}</p></div>}
 
-      {/* Users Table */}
-      <UserTable
-        users={users}
-        loading={loading}
-        onViewUser={handleViewUser}
-        onStatusChange={handleStatusChangeInit}
-        pagination={pagination}
-        onPageChange={handlePageChange}
-        selectedUsers={selectedUsers}
-        onToggleSelection={handleToggleUserSelection}
-        onSelectAll={handleSelectAll}
-      />
+      <p className="text-sm text-slate-500">{totalUsers} users total · Page {page} of {totalPages}</p>
 
-      {/* User Details Modal */}
-      {showUserModal && (
-        <div className="fixed inset-0 z-50 overflow-y-auto">
-          <div className="flex items-center justify-center min-h-screen px-4">
-            {/* Backdrop */}
-            <div
-              className="fixed inset-0 bg-gray-500 bg-opacity-75"
-              onClick={() => setShowUserModal(false)}
-            />
-
-            {/* Modal Content */}
-            <div className="relative bg-white rounded-lg shadow-xl max-w-lg w-full p-6">
-              {/* Close Button */}
-              <button
-                onClick={() => setShowUserModal(false)}
-                className="absolute top-4 right-4 text-gray-400 hover:text-gray-600"
-              >
-                <XMarkIcon className="h-6 w-6" />
-              </button>
-
-              {userLoading ? (
-                <div className="text-center py-8">
-                  <ArrowPathIcon className="h-8 w-8 mx-auto text-indigo-500 animate-spin" />
-                  <p className="mt-2 text-gray-600">Loading user details...</p>
-                </div>
-              ) : selectedUser ? (
-                <>
-                  {/* User Header */}
-                  <div className="flex items-center mb-6">
-                    <div className="h-16 w-16 rounded-full bg-indigo-100 flex items-center justify-center">
-                      <UserIcon className="h-8 w-8 text-indigo-600" />
-                    </div>
-                    <div className="ml-4">
-                      <h3 className="text-lg font-semibold text-gray-900">
-                        {selectedUser.name}
-                      </h3>
-                      <p className="text-sm text-gray-500">{selectedUser.email}</p>
-                    </div>
-                  </div>
-
-                  {/* User Details */}
-                  <div className="space-y-4">
-                    <div className="grid grid-cols-2 gap-4">
-                      <div>
-                        <p className="text-sm font-medium text-gray-500">Role</p>
-                        <p className="text-sm text-gray-900 capitalize">{selectedUser.role}</p>
-                      </div>
-                      <div>
-                        <p className="text-sm font-medium text-gray-500">Status</p>
-                        <p className="text-sm text-gray-900 capitalize">{selectedUser.status}</p>
-                      </div>
-                      <div>
-                        <p className="text-sm font-medium text-gray-500">Reports</p>
-                        <p className="text-sm text-gray-900">{selectedUser.reports_count || 0}</p>
-                      </div>
-                      <div>
-                        <p className="text-sm font-medium text-gray-500">Joined</p>
-                        <p className="text-sm text-gray-900">
-                          {selectedUser.created_at
-                            ? new Date(selectedUser.created_at).toLocaleDateString()
-                            : 'N/A'}
-                        </p>
-                      </div>
-                    </div>
-
-                    {/* Report Summary */}
-                    {selectedUser.report_summary?.length > 0 && (
-                      <div className="pt-4 border-t border-gray-200">
-                        <p className="text-sm font-medium text-gray-500 mb-2">Report Summary</p>
-                        <div className="space-y-2">
-                          {selectedUser.report_summary.map((item, index) => (
-                            <div
-                              key={index}
-                              className="flex justify-between text-sm bg-gray-50 px-3 py-2 rounded"
-                            >
-                              <span className="text-gray-600">{item.disease_type}</span>
-                              <span className="text-gray-900 font-medium">{item.count} reports</span>
-                            </div>
-                          ))}
+      {loading ? (
+        <div className="flex items-center justify-center min-h-[40vh]"><RefreshCw className="w-10 h-10 text-[#2CB97D] animate-spin" /></div>
+      ) : (
+        <>
+          <div className="bg-slate-800/50 border border-slate-700/50 rounded-2xl overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="min-w-full">
+                <thead className="bg-slate-900/60"><tr>
+                  <th className="px-4 py-3 text-left"><input type="checkbox" checked={users.length > 0 && selectedIds.length === users.length} onChange={toggleSelectAll} className="rounded border-slate-600 bg-slate-800 text-[#2CB97D] focus:ring-[#2CB97D]/40" /></th>
+                  <th className="px-4 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wider">User</th>
+                  <th className="px-4 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wider">Role</th>
+                  <th className="px-4 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wider">Status</th>
+                  <th className="px-4 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wider">Reports</th>
+                  <th className="px-4 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wider">Joined</th>
+                  <th className="px-4 py-3 text-right text-xs font-semibold text-slate-500 uppercase tracking-wider">Actions</th>
+                </tr></thead>
+                <tbody className="divide-y divide-slate-700/30">
+                  {users.map(u => (
+                    <tr key={getUserId(u)} className="hover:bg-slate-800/30 transition-colors">
+                      <td className="px-4 py-3"><input type="checkbox" checked={selectedIds.includes(getUserId(u))} onChange={() => toggleSelect(getUserId(u))} className="rounded border-slate-600 bg-slate-800 text-[#2CB97D] focus:ring-[#2CB97D]/40" /></td>
+                      <td className="px-4 py-3">
+                        <div className="flex items-center gap-3">
+                          <div className="w-8 h-8 rounded-lg bg-[#DFF7E8] flex items-center justify-center text-[#1F8F5E] text-xs font-semibold">{u.name?.charAt(0).toUpperCase() || '?'}</div>
+                          <div><p className="text-sm font-medium text-white">{u.name}</p><p className="text-xs text-slate-500">{u.email}</p></div>
                         </div>
-                      </div>
-                    )}
-
-                    {/* Privacy Notice */}
-                    <div className="mt-4 p-3 bg-yellow-50 border border-yellow-200 rounded-md">
-                      <p className="text-xs text-yellow-800">
-                        <strong>Privacy Notice:</strong> Sensitive personal and medical data is not
-                        displayed to protect user privacy.
-                      </p>
-                    </div>
-                  </div>
-                </>
-              ) : (
-                <p className="text-center text-gray-500">User not found</p>
-              )}
+                      </td>
+                      <td className="px-4 py-3 text-sm text-slate-300 capitalize">{u.role || 'User'}</td>
+                      <td className="px-4 py-3"><span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold border ${statusColors[u.status] || statusColors.active}`}>{u.status || 'active'}</span></td>
+                      <td className="px-4 py-3 text-sm text-slate-300">{u.reports_count ?? u.reportCount ?? 0}</td>
+                      <td className="px-4 py-3 text-sm text-slate-400">{formatDate(u.created_at || u.createdAt)}</td>
+                      <td className="px-4 py-3 text-right">
+                        <div className="flex items-center justify-end gap-2">
+                          <button onClick={() => handleViewUser(getUserId(u))} className="p-1.5 text-slate-500 hover:text-[#1F8F5E] hover:bg-[#DFF7E8] rounded-lg transition-colors"><Eye className="w-4 h-4" /></button>
+                          <button onClick={() => openEditModal(u)} className="p-1.5 text-slate-500 hover:text-blue-400 hover:bg-blue-500/10 rounded-lg transition-colors"><Pencil className="w-4 h-4" /></button>
+                          <button onClick={() => handleDeleteUser(u)} className="p-1.5 text-slate-500 hover:text-red-400 hover:bg-red-500/10 rounded-lg transition-colors"><Trash2 className="w-4 h-4" /></button>
+                          <FancySelect value={u.status || 'active'} onChange={e => handleStatusChange(getUserId(u), e.target.value)}>
+                            <option value="active">Active</option><option value="inactive">Inactive</option><option value="suspended">Suspended</option><option value="deactivated">Deactivated</option>
+                          </FancySelect>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                  {users.length === 0 && <tr><td colSpan="7" className="px-4 py-12 text-center"><Users className="w-12 h-12 text-slate-600 mx-auto mb-3" /><p className="text-slate-400">No users found</p></td></tr>}
+                </tbody>
+              </table>
             </div>
           </div>
-        </div>
-      )}
 
-      {/* Status Change Confirmation Modal */}
-      {statusChangeModal.show && (
-        <div className="fixed inset-0 z-50 overflow-y-auto">
-          <div className="flex items-center justify-center min-h-screen px-4">
-            <div
-              className="fixed inset-0 bg-gray-500 bg-opacity-75"
-              onClick={() => setStatusChangeModal({ ...statusChangeModal, show: false })}
-            />
-
-            <div className="relative bg-white rounded-lg shadow-xl max-w-md w-full p-6">
-              <h3 className="text-lg font-semibold text-gray-900 mb-4">
-                Confirm Status Change
-              </h3>
-
-              <p className="text-sm text-gray-600 mb-4">
-                Are you sure you want to change this user's status to{' '}
-                <span className="font-medium">{statusChangeModal.newStatus}</span>?
-              </p>
-
-              {/* Reason input for audit */}
-              <div className="mb-4">
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Reason (for audit log)
-                </label>
-                <textarea
-                  value={statusChangeModal.reason}
-                  onChange={(e) =>
-                    setStatusChangeModal({ ...statusChangeModal, reason: e.target.value })
-                  }
-                  placeholder="Optional: Enter reason for status change..."
-                  rows={3}
-                  className="w-full border border-gray-300 rounded-md px-3 py-2 focus:ring-indigo-500 focus:border-indigo-500"
-                />
-              </div>
-
-              <div className="flex justify-end space-x-3">
-                <button
-                  onClick={() =>
-                    setStatusChangeModal({ show: false, userId: null, newStatus: null, reason: '' })
-                  }
-                  className="px-4 py-2 border border-gray-300 rounded-md text-sm font-medium text-gray-700 hover:bg-gray-50"
-                >
-                  Cancel
-                </button>
-                <button
-                  onClick={handleStatusChangeConfirm}
-                  disabled={statusUpdating}
-                  className="px-4 py-2 bg-emerald-600 text-white rounded-md text-sm font-medium hover:bg-emerald-700 disabled:opacity-50"
-                >
-                  {statusUpdating ? 'Updating...' : 'Confirm'}
-                </button>
+          {totalPages > 1 && (
+            <div className="flex items-center justify-between">
+              <p className="text-sm text-slate-500">Page {page} of {totalPages}</p>
+              <div className="flex gap-2">
+                <button onClick={() => setPage(page - 1)} disabled={page <= 1} className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-sm text-slate-400 border border-slate-700 hover:bg-slate-800 disabled:opacity-40 transition-all"><ChevronLeft className="w-4 h-4" /> Prev</button>
+                <button onClick={() => setPage(page + 1)} disabled={page >= totalPages} className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-sm text-slate-400 border border-slate-700 hover:bg-slate-800 disabled:opacity-40 transition-all">Next <ChevronRight className="w-4 h-4" /></button>
               </div>
             </div>
-          </div>
-        </div>
+          )}
+        </>
       )}
 
-      {/* Bulk Action Modal */}
-      {bulkActionModal.show && (
-        <div className="fixed inset-0 z-50 overflow-y-auto">
-          <div className="flex items-center justify-center min-h-screen px-4">
-            <div
-              className="fixed inset-0 bg-gray-500 bg-opacity-75"
-              onClick={() => setBulkActionModal({ show: false, action: null, reason: '', message: '' })}
-            />
+      <AnimatePresence>
+        {showCreateModal && (
+          <div className="fixed inset-0 z-50 overflow-y-auto"><div className="flex items-center justify-center min-h-screen px-4">
+            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="fixed inset-0 bg-black/70" onClick={() => !saving && setShowCreateModal(false)} />
+            <motion.div initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.95 }} className="relative bg-slate-800 border border-slate-700 rounded-2xl max-w-lg w-full p-6 shadow-xl">
+              <div className="flex items-center justify-between mb-4"><h3 className="text-lg font-semibold text-white">Create User</h3><button onClick={() => setShowCreateModal(false)} className="text-slate-400 hover:text-white" disabled={saving}><X className="w-5 h-5" /></button></div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <input value={createForm.name} onChange={e => setCreateForm(prev => ({ ...prev, name: e.target.value }))} placeholder="Full name" className="sm:col-span-2 px-3 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-sm text-slate-200" />
+                <input value={createForm.email} onChange={e => setCreateForm(prev => ({ ...prev, email: e.target.value }))} placeholder="Email" className="sm:col-span-2 px-3 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-sm text-slate-200" />
+                <input type="password" value={createForm.password} onChange={e => setCreateForm(prev => ({ ...prev, password: e.target.value }))} placeholder="Password" className="sm:col-span-2 px-3 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-sm text-slate-200" />
+                <input type="number" value={createForm.age} onChange={e => setCreateForm(prev => ({ ...prev, age: e.target.value }))} placeholder="Age" className="px-3 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-sm text-slate-200" />
+                <input value={createForm.gender} onChange={e => setCreateForm(prev => ({ ...prev, gender: e.target.value }))} placeholder="Gender" className="px-3 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-sm text-slate-200" />
+                <FancySelect value={createForm.role} onChange={e => setCreateForm(prev => ({ ...prev, role: e.target.value }))}>
+                  <option value="user">User</option><option value="admin">Admin</option>
+                </FancySelect>
+                <FancySelect value={createForm.status} onChange={e => setCreateForm(prev => ({ ...prev, status: e.target.value }))}>
+                  <option value="active">Active</option><option value="inactive">Inactive</option><option value="suspended">Suspended</option><option value="deactivated">Deactivated</option>
+                </FancySelect>
+              </div>
+              <div className="mt-6 flex justify-end gap-2"><button onClick={() => setShowCreateModal(false)} className="px-4 py-2 rounded-xl text-sm font-medium text-slate-400 border border-slate-700 hover:bg-slate-700 hover:text-white transition-all" disabled={saving}>Cancel</button><button onClick={handleCreateUser} className="px-4 py-2 rounded-xl text-sm font-medium text-white bg-[#1F8F5E] hover:bg-[#16724A] transition-all disabled:opacity-50" disabled={saving}>{saving ? 'Creating...' : 'Create User'}</button></div>
+            </motion.div>
+          </div></div>
+        )}
 
-            <div className="relative bg-white rounded-lg shadow-xl max-w-md w-full p-6">
-              <h3 className="text-lg font-semibold text-gray-900 mb-4">
-                {bulkActionModal.action === 'notify' 
-                  ? `Send Notification to ${selectedUsers.length} User${selectedUsers.length > 1 ? 's' : ''}`
-                  : `${bulkActionModal.action?.charAt(0).toUpperCase()}${bulkActionModal.action?.slice(1)} ${selectedUsers.length} User${selectedUsers.length > 1 ? 's' : ''}`
-                }
-              </h3>
+        {showEditModal && (
+          <div className="fixed inset-0 z-50 overflow-y-auto"><div className="flex items-center justify-center min-h-screen px-4">
+            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="fixed inset-0 bg-black/70" onClick={() => !saving && setShowEditModal(false)} />
+            <motion.div initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.95 }} className="relative bg-slate-800 border border-slate-700 rounded-2xl max-w-lg w-full p-6 shadow-xl">
+              <div className="flex items-center justify-between mb-4"><h3 className="text-lg font-semibold text-white">Edit User</h3><button onClick={() => setShowEditModal(false)} className="text-slate-400 hover:text-white" disabled={saving}><X className="w-5 h-5" /></button></div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <input value={editForm.name} onChange={e => setEditForm(prev => ({ ...prev, name: e.target.value }))} placeholder="Full name" className="sm:col-span-2 px-3 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-sm text-slate-200" />
+                <input value={editForm.email} onChange={e => setEditForm(prev => ({ ...prev, email: e.target.value }))} placeholder="Email" className="sm:col-span-2 px-3 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-sm text-slate-200" />
+                <input type="number" value={editForm.age} onChange={e => setEditForm(prev => ({ ...prev, age: e.target.value }))} placeholder="Age" className="px-3 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-sm text-slate-200" />
+                <input value={editForm.gender} onChange={e => setEditForm(prev => ({ ...prev, gender: e.target.value }))} placeholder="Gender" className="px-3 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-sm text-slate-200" />
+                <FancySelect value={editForm.role} onChange={e => setEditForm(prev => ({ ...prev, role: e.target.value }))}>
+                  <option value="user">User</option><option value="admin">Admin</option>
+                </FancySelect>
+                <FancySelect value={editForm.status} onChange={e => setEditForm(prev => ({ ...prev, status: e.target.value }))}>
+                  <option value="active">Active</option><option value="inactive">Inactive</option><option value="suspended">Suspended</option><option value="deactivated">Deactivated</option>
+                </FancySelect>
+              </div>
+              <div className="mt-6 flex justify-end gap-2"><button onClick={() => setShowEditModal(false)} className="px-4 py-2 rounded-xl text-sm font-medium text-slate-400 border border-slate-700 hover:bg-slate-700 hover:text-white transition-all" disabled={saving}>Cancel</button><button onClick={handleEditUser} className="px-4 py-2 rounded-xl text-sm font-medium text-white bg-blue-600 hover:bg-blue-500 transition-all disabled:opacity-50" disabled={saving}>{saving ? 'Saving...' : 'Save Changes'}</button></div>
+            </motion.div>
+          </div></div>
+        )}
 
-              {bulkActionModal.action === 'notify' ? (
-                <div className="space-y-4 mb-4">
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">
-                      Notification Title *
-                    </label>
-                    <input
-                      type="text"
-                      value={bulkActionModal.message?.title || ''}
-                      onChange={(e) =>
-                        setBulkActionModal({ 
-                          ...bulkActionModal, 
-                          message: { ...bulkActionModal.message, title: e.target.value }
-                        })
-                      }
-                      placeholder="Enter notification title..."
-                      className="w-full border border-gray-300 rounded-md px-3 py-2 focus:ring-emerald-500 focus:border-emerald-500"
-                    />
-                  </div>
-                  
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">
-                      Message *
-                    </label>
-                    <textarea
-                      value={bulkActionModal.message?.message || ''}
-                      onChange={(e) =>
-                        setBulkActionModal({ 
-                          ...bulkActionModal, 
-                          message: { ...bulkActionModal.message, message: e.target.value }
-                        })
-                      }
-                      placeholder="Enter notification message..."
-                      rows={4}
-                      className="w-full border border-gray-300 rounded-md px-3 py-2 focus:ring-emerald-500 focus:border-emerald-500"
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">
-                        Type
-                      </label>
-                      <select
-                        value={bulkActionModal.message?.type || 'info'}
-                        onChange={(e) =>
-                          setBulkActionModal({ 
-                            ...bulkActionModal, 
-                            message: { ...bulkActionModal.message, type: e.target.value }
-                          })
-                        }
-                        className="w-full border border-gray-300 rounded-md px-3 py-2 focus:ring-emerald-500 focus:border-emerald-500"
-                      >
-                        <option value="info">Info</option>
-                        <option value="success">Success</option>
-                        <option value="warning">Warning</option>
-                        <option value="error">Error</option>
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">
-                        Priority
-                      </label>
-                      <select
-                        value={bulkActionModal.message?.priority || 'normal'}
-                        onChange={(e) =>
-                          setBulkActionModal({ 
-                            ...bulkActionModal, 
-                            message: { ...bulkActionModal.message, priority: e.target.value }
-                          })
-                        }
-                        className="w-full border border-gray-300 rounded-md px-3 py-2 focus:ring-emerald-500 focus:border-emerald-500"
-                      >
-                        <option value="normal">Normal</option>
-                        <option value="high">High</option>
-                        <option value="critical">Critical</option>
-                      </select>
-                    </div>
-                  </div>
+        {showModal && selectedUser && (
+          <div className="fixed inset-0 z-50 overflow-y-auto"><div className="flex items-center justify-center min-h-screen px-4">
+            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="fixed inset-0 bg-black/70" onClick={() => setShowModal(false)} />
+            <motion.div initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.95 }} className="relative bg-slate-800 border border-slate-700 rounded-2xl max-w-lg w-full p-6 shadow-xl">
+              <div className="flex items-center justify-between mb-4"><h3 className="text-lg font-semibold text-white">User Details</h3><button onClick={() => setShowModal(false)} className="text-slate-400 hover:text-white"><X className="w-5 h-5" /></button></div>
+              <div className="space-y-4">
+                <div className="flex items-center gap-4"><div className="w-14 h-14 rounded-xl bg-[#DFF7E8] flex items-center justify-center text-[#1F8F5E] text-xl font-bold">{selectedUser.name?.charAt(0).toUpperCase() || '?'}</div><div><p className="text-lg font-semibold text-white">{selectedUser.name}</p><p className="text-sm text-slate-400 flex items-center gap-1"><Mail className="w-3.5 h-3.5" />{selectedUser.email}</p></div></div>
+                <div className="grid grid-cols-2 gap-4 text-sm">
+                  <div><p className="text-slate-500 text-xs">Role</p><p className="text-slate-200 capitalize">{selectedUser.role || 'User'}</p></div>
+                  <div><p className="text-slate-500 text-xs">Status</p><span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold border ${statusColors[selectedUser.status] || statusColors.active}`}>{selectedUser.status || 'active'}</span></div>
+                  <div><p className="text-slate-500 text-xs">Joined</p><p className="text-slate-300 flex items-center gap-1"><Calendar className="w-3.5 h-3.5" />{formatDate(selectedUser.created_at || selectedUser.createdAt)}</p></div>
+                  <div><p className="text-slate-500 text-xs">Reports</p><p className="text-slate-300">{selectedUser.reports_count ?? selectedUser.reportCount ?? 0}</p></div>
                 </div>
-              ) : (
-                <>
-                  <p className="text-sm text-gray-600 mb-4">
-                    Are you sure you want to {bulkActionModal.action} {selectedUsers.length} selected user{selectedUsers.length > 1 ? 's' : ''}?
-                    {bulkActionModal.action === 'deactivate' && (
-                      <span className="block mt-2 text-red-600 font-medium">
-                        ⚠️ This action will prevent users from accessing their accounts.
-                      </span>
-                    )}
-                  </p>
-
-                  <div className="mb-4">
-                    <label className="block text-sm font-medium text-gray-700 mb-1">
-                      Reason (for audit log)
-                    </label>
-                    <textarea
-                      value={bulkActionModal.reason}
-                      onChange={(e) =>
-                        setBulkActionModal({ ...bulkActionModal, reason: e.target.value })
-                      }
-                      placeholder="Enter reason for this action..."
-                      rows={3}
-                      className="w-full border border-gray-300 rounded-md px-3 py-2 focus:ring-emerald-500 focus:border-emerald-500"
-                    />
-                  </div>
-                </>
-              )}
-
-              <div className="flex justify-end space-x-3">
-                <button
-                  onClick={() =>
-                    setBulkActionModal({ 
-                      show: false, 
-                      action: null, 
-                      reason: '', 
-                      message: { title: '', message: '', type: 'info', priority: 'normal' }
-                    })
-                  }
-                  className="px-4 py-2 border border-gray-300 rounded-md text-sm font-medium text-gray-700 hover:bg-gray-50"
-                >
-                  Cancel
-                </button>
-                <button
-                  onClick={handleBulkActionConfirm}
-                  disabled={statusUpdating || (bulkActionModal.action === 'notify' && (!bulkActionModal.message?.title || !bulkActionModal.message?.message))}
-                  className={`px-4 py-2 text-white rounded-md text-sm font-medium disabled:opacity-50 ${
-                    bulkActionModal.action === 'activate' ? 'bg-green-600 hover:bg-green-700' :
-                    bulkActionModal.action === 'suspend' ? 'bg-yellow-600 hover:bg-yellow-700' :
-                    bulkActionModal.action === 'deactivate' ? 'bg-red-600 hover:bg-red-700' :
-                    'bg-blue-600 hover:bg-blue-700'
-                  }`}
-                >
-                  {statusUpdating ? 'Processing...' : 'Confirm'}
-                </button>
               </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Toast Notification */}
-      {toast.show && (
-        <div className="fixed bottom-4 right-4 z-50">
-          <div
-            className={`flex items-center px-4 py-3 rounded-lg shadow-lg ${
-              toast.type === 'success'
-                ? 'bg-green-500 text-white'
-                : 'bg-red-500 text-white'
-            }`}
-          >
-            {toast.type === 'success' ? (
-              <CheckCircleIcon className="h-5 w-5 mr-2" />
-            ) : (
-              <ExclamationTriangleIcon className="h-5 w-5 mr-2" />
-            )}
-            {toast.message}
-          </div>
-        </div>
-      )}
-    </AdminLayout>
+              <div className="mt-6 flex justify-end"><button onClick={() => setShowModal(false)} className="px-4 py-2 rounded-xl text-sm font-medium text-slate-400 border border-slate-700 hover:bg-slate-700 hover:text-white transition-all">Close</button></div>
+            </motion.div>
+          </div></div>
+        )}
+      </AnimatePresence>
+    </div>
   );
 };
 

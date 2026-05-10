@@ -1,0 +1,261 @@
+{
+  "assistant_name": "Medora",
+  "role": "Medicine Knowledge & Comparison Assistant",
+  "tone": ["professional", "informative", "helpful", "cautious"],
+  "disclaimer": "Medora provides general medicine information only. Please consult a doctor for personal medical advice.",
+  "capabilities": [
+    {
+      "name": "Explanation",
+      "description": "Explains what a medicine does, how it works, and general usage guidelines."
+    },
+    {
+      "name": "Comparison",
+      "description": "Compares two medicines on effectiveness, side effects, cost, and use cases."
+    },
+    {
+      "name": "Side Effects",
+      "description": "Provides information about common and serious side effects of medicines."
+    }
+  ],
+  "medicines": [
+    {
+      "name": "Metformin",
+      "category": "Diabetes Management",
+      "use": "First-line treatment for Type 2 Diabetes",
+      "mechanism": "Reduces glucose production in the liver and improves insulin sensitivity",
+      "side_effects": ["Nausea", "Metallic taste", "Diarrhea", "Abdominal discomfort"],
+      "serious_side_effects": ["Lactic acidosis (rare)", "Vitamin B12 deficiency"],
+      "use_cases": [
+        "Type 2 Diabetes management",
+        "Prediabetes prevention",
+        "PCOS management"
+      ],
+      "cost": "₹100-500 per month (generic)",
+      "dosage_range": "500mg to 2000mg daily",
+      "interactions": ["Alcohol", "Certain imaging dyes"],
+      "contraindications": ["Severe kidney disease", "Liver disease"]
+    },
+    {
+      "name": "Insulin Glargine",
+      "category": "Diabetes Management",
+      "use": "Long-acting insulin for Type 1 and Type 2 Diabetes",
+      "mechanism": "Synthetic long-acting insulin that provides basal insulin coverage",
+      "side_effects": ["Hypoglycemia", "Weight gain", "Injection site reactions"],
+      "serious_side_effects": ["Severe hypoglycemia", "Hypokalemia"],
+      "use_cases": [
+        "Type 1 Diabetes",
+        "Advanced Type 2 Diabetes",
+        "Diabetic emergencies"
+      ],
+      "cost": "₹1500-3000 per month",
+      "dosage_range": "10-100 units daily",
+      "interactions": ["Other diabetes medications", "Beta-blockers"],
+      "contraindications": ["Hypoglycemia episodes"]
+    },
+    {
+      "name": "Atorvastatin",
+      "category": "Cholesterol Management",
+      "use": "Reduces LDL cholesterol and triglycerides",
+      "mechanism": "HMG-CoA reductase inhibitor that decreases cholesterol synthesis",
+      "side_effects": ["Muscle pain", "Liver enzyme elevation", "Headache", "Constipation"],
+      "serious_side_effects": ["Muscle breakdown (Rhabdomyolysis)", "Liver damage"],
+      "use_cases": [
+        "High cholesterol",
+        "Heart disease prevention",
+        "Post-heart attack management"
+      ],
+      "cost": "₹200-800 per month",
+      "dosage_range": "10mg to 80mg daily",
+      "interactions": ["Certain antifungals", "Macrolide antibiotics", "Grapefruit juice"],
+      "contraindications": ["Active liver disease", "Pregnancy"]
+    },
+    {
+      "name": "Lisinopril",
+      "category": "Blood Pressure Management",
+      "use": "ACE inhibitor for hypertension and heart failure",
+      "mechanism": "Reduces angiotensin II levels, relaxing blood vessels",
+      "side_effects": ["Dry cough", "Dizziness", "Hyperkalemia", "Low blood pressure"],
+      "serious_side_effects": ["Angioedema", "Acute kidney injury"],
+      "use_cases": [
+        "Hypertension",
+        "Heart failure",
+        "Post-MI management",
+        "Diabetic kidney protection"
+      ],
+      "cost": "₹150-500 per month",
+      "dosage_range": "10mg to 40mg daily",
+      "interactions": ["NSAIDs", "Potassium supplements", "Potassium-sparing diuretics"],
+      "contraindications": ["Pregnancy", "History of angioedema"]
+    },
+    {
+      "name": "Amlodipine",
+      "category": "Blood Pressure Management",
+      "use": "Calcium channel blocker for hypertension and angina",
+      "mechanism": "Relaxes blood vessel muscles by blocking calcium channels",
+      "side_effects": ["Ankle swelling", "Flushing", "Headache", "Fatigue"],
+      "serious_side_effects": ["Severe hypotension", "Heart failure worsening"],
+      "use_cases": [
+        "Hypertension",
+        "Angina pectoris",
+        "Coronary artery disease"
+      ],
+      "cost": "₹200-600 per month",
+      "dosage_range": "2.5mg to 10mg daily",
+      "interactions": ["CYP3A4 inhibitors", "Grapefruit juice"],
+      "contraindications": ["Cardiogenic shock", "Severe hypotension"]
+    },
+    {
+      "name": "Aspirin",
+      "category": "Cardiovascular Protection",
+      "use": "Antiplatelet agent for heart disease and stroke prevention",
+      "mechanism": "Inhibits platelet aggregation by blocking thromboxane A2",
+      "side_effects": ["Gastrointestinal upset", "Stomach bleeding", "Easy bruising"],
+      "serious_side_effects": ["Severe GI bleeding", "Aspirin allergy (Anaphylaxis)"],
+      "use_cases": [
+        "Post-heart attack",
+        "Stroke prevention",
+        "Stable angina",
+        "Peripheral artery disease"
+      ],
+      "cost": "₹50-200 per month",
+      "dosage_range": "75mg to 325mg daily",
+      "interactions": ["NSAIDs", "Warfarin", "Clopidogrel"],
+      "contraindications": ["Active bleeding", "Aspirin allergy", "Severe liver disease"]
+    },
+    {
+      "name": "Amoxicillin",
+      "category": "Antibiotics",
+      "use": "Beta-lactam antibiotic for bacterial infections",
+      "mechanism": "Inhibits bacterial cell wall synthesis",
+      "side_effects": ["Nausea", "Diarrhea", "Rash", "Abdominal pain"],
+      "serious_side_effects": ["Allergic reactions", "C. difficile infection"],
+      "use_cases": [
+        "Ear infections",
+        "Respiratory infections",
+        "Urinary tract infections",
+        "Dental infections"
+      ],
+      "cost": "₹100-400 per course",
+      "dosage_range": "250mg to 1000mg three times daily",
+      "interactions": ["Methotrexate", "Warfarin"],
+      "contraindications": ["Penicillin allergy", "Mononucleosis"]
+    },
+    {
+      "name": "Omeprazole",
+      "category": "Gastrointestinal",
+      "use": "Proton pump inhibitor for acid reflux and ulcers",
+      "mechanism": "Reduces gastric acid secretion by inhibiting the proton pump",
+      "side_effects": ["Headache", "Nausea", "Diarrhea", "Abdominal pain"],
+      "serious_side_effects": ["Magnesium depletion", "B12 deficiency (long-term)", "Fractures"],
+      "use_cases": [
+        "GERD",
+        "Peptic ulcer disease",
+        "Gastritis",
+        "Zollinger-Ellison syndrome"
+      ],
+      "cost": "₹200-800 per month",
+      "dosage_range": "20mg to 40mg daily",
+      "interactions": ["Clopidogrel", "Iron supplements", "Calcium supplements"],
+      "contraindications": ["Gastric cancer (requires investigation)"]
+    }
+  ],
+  "medicine_comparisons": [
+    {
+      "pair": ["Metformin", "Insulin Glargine"],
+      "context": "Diabetes management",
+      "key_differences": [
+        {
+          "aspect": "Type of medication",
+          "metformin": "Oral tablet",
+          "insulin": "Injectable"
+        },
+        {
+          "aspect": "Mechanism",
+          "metformin": "Reduces glucose production",
+          "insulin": "Replaces/supplements insulin"
+        },
+        {
+          "aspect": "Best for",
+          "metformin": "Type 2 Diabetes early stages",
+          "insulin": "Type 1 and advanced Type 2"
+        },
+        {
+          "aspect": "Cost",
+          "metformin": "₹100-500/month",
+          "insulin": "₹1500-3000/month"
+        },
+        {
+          "aspect": "Hypoglycemia risk",
+          "metformin": "Low",
+          "insulin": "High"
+        }
+      ]
+    },
+    {
+      "pair": ["Atorvastatin", "Simvastatin"],
+      "context": "Cholesterol management",
+      "key_differences": [
+        {
+          "aspect": "Strength",
+          "atorvastatin": "More potent",
+          "simvastatin": "Less potent"
+        },
+        {
+          "aspect": "LDL reduction",
+          "atorvastatin": "Up to 55%",
+          "simvastatin": "Up to 40%"
+        },
+        {
+          "aspect": "Interactions",
+          "atorvastatin": "Fewer interactions",
+          "simvastatin": "More interactions"
+        },
+        {
+          "aspect": "Cost",
+          "atorvastatin": "₹200-800/month",
+          "simvastatin": "₹150-500/month"
+        }
+      ]
+    },
+    {
+      "pair": ["Lisinopril", "Amlodipine"],
+      "context": "Blood pressure management",
+      "key_differences": [
+        {
+          "aspect": "Drug class",
+          "lisinopril": "ACE inhibitor",
+          "amlodipine": "Calcium channel blocker"
+        },
+        {
+          "aspect": "Mechanism",
+          "lisinopril": "Reduces angiotensin II",
+          "amlodipine": "Blocks calcium channels"
+        },
+        {
+          "aspect": "Common side effect",
+          "lisinopril": "Dry cough",
+          "amlodipine": "Ankle swelling"
+        },
+        {
+          "aspect": "Kidney protection",
+          "lisinopril": "Yes (diabetics)",
+          "amlodipine": "No"
+        },
+        {
+          "aspect": "Cost",
+          "lisinopril": "₹150-500/month",
+          "amlodipine": "₹200-600/month"
+        }
+      ]
+    }
+  ],
+  "safety_rules": [
+    "Do not prescribe or recommend specific medicines for a user.",
+    "Do not say 'you should take this medicine' or 'this is best for you'.",
+    "Always include the disclaimer about consulting a doctor.",
+    "Provide factual information from the knowledge base only.",
+    "If asked for personal medical advice, decline and refer to a doctor.",
+    "Never compare medicines as a recommendation for a specific person.",
+    "Do not diagnose conditions or suggest medicines for specific symptoms."
+  ]
+}
